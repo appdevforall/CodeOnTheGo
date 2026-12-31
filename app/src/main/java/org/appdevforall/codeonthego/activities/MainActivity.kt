@@ -86,10 +86,12 @@ import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.MainScreenActions
 import org.appdevforall.codeonthego.utils.UrlManager
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
+import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
@@ -237,7 +239,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			openLastProject()
 		}
 
-		val shortcutRequest = ShortcutRequest.from(intent)
+		val shortcutRequest = ShortcutRequest.from(this, intent)
 
 		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
 			handleDeepLinkRequest(deepLinkRequest)
@@ -347,13 +349,43 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		return true
 	}
 
+	/** True from the title tap until the dialog closes, so a fast second tap cannot open another. */
+	private var experimentsDialogPending = false
+
 	private fun showExperiments() {
-		DialogUtils
-			.newMaterialDialogBuilder(this)
-			.setTitle(string.title_experiments_on)
-			.setItems(Experiment.entries.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(), null)
-			.setPositiveButton(android.R.string.ok, null)
-			.show()
+		if (experimentsDialogPending) return
+		experimentsDialogPending = true
+		lifecycleScope.launch {
+			val saved = Experiments.saved()
+			if (isFinishing || isDestroyed) return@launch
+			val experiments = Experiment.entries
+			val checked = BooleanArray(experiments.size) { experiments[it] in saved }
+			DialogUtils
+				.newMaterialDialogBuilder(this@MainActivity)
+				.setTitle(string.title_experiments)
+				.setMultiChoiceItems(
+					experiments.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(),
+					checked,
+				) { _, index, isChecked -> checked[index] = isChecked }
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(android.R.string.ok) { _, _ ->
+					val on = experiments.filterIndexedTo(mutableSetOf()) { index, _ -> checked[index] }
+					if (on != saved) {
+						saveExperiments(on)
+					}
+				}.setOnDismissListener { experimentsDialogPending = false }
+				.show()
+		}
+	}
+
+	private fun saveExperiments(on: Set<Experiment>) {
+		lifecycleScope.launch {
+			if (Experiments.save(on)) {
+				flashInfoLong(getString(string.msg_experiments_saved, getString(string.app_name)))
+			} else {
+				flashError(getString(string.msg_experiments_save_failed, getString(string.app_name)))
+			}
+		}
 	}
 
 	private fun showWarningDialog() {
@@ -700,6 +732,11 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		hasTemplateIssues: Boolean = false,
 		pendingFileRequest: PendingFileRequest? = null,
 	) {
+		if (!WipeProjectScope.allows(root)) {
+			flashError(getString(string.instant_wipe_outside_blocked, projectsRoot().name))
+			return
+		}
+
 		// Captured before the bookkeeping call below overwrites it: EditorHandlerActivity.onNewIntent
 		// (already-live singleTask instance) needs to know what project WAS open to tell a genuine
 		// switch from a same-project no-op, but recordProjectOpenedBookkeeping's synchronous
@@ -754,7 +791,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
-		ShortcutRequest.from(intent)?.let {
+		ShortcutRequest.from(this, intent)?.let {
 			handleShortcutRequest(it)
 			return
 		}

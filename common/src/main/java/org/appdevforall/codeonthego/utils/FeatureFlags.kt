@@ -2,15 +2,19 @@ package org.appdevforall.codeonthego.utils
 
 import android.os.Environment
 import androidx.annotation.VisibleForTesting
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 
 private data class FlagsCache(
 	val experimentsEnabled: Boolean = false,
+	val experimentsOn: Set<Experiment> = emptySet(),
 	val debugLoggingEnabled: Boolean = false,
 	val emulatorUseEnabled: Boolean = false,
 	val reprieveEnabled: Boolean = false,
@@ -29,6 +33,8 @@ private data class FlagsCache(
 
 object FeatureFlags {
 	private const val EXPERIMENTS_FILE_NAME = "CodeOnTheGo.exp"
+	private const val EXPERIMENT_ON = "on"
+	private const val EXPERIMENT_OFF = "off"
 	private const val LOGD_FILE_NAME = "CodeOnTheGo.logd"
 	private const val EMULATOR_FILE_NAME = "S153.txt"
 	private const val REPRIEVE_FILE_NAME = "CodeOnTheGo.a3s19"
@@ -85,6 +91,10 @@ object FeatureFlags {
 	 */
 	internal val isExperimentsEnabled: Boolean
 		get() = flags.experimentsEnabled
+
+	/** The experiments switched on in the sentinel file, cached like [isExperimentsEnabled]. */
+	internal val experimentsOn: Set<Experiment>
+		get() = flags.experimentsOn
 
 	/**
 	 * Whether debug log *reporting* is enabled or not.
@@ -154,6 +164,64 @@ object FeatureFlags {
 	 */
 	suspend fun refresh(): Unit = mutex.withLock { load() }
 
+	/** Re-reads the experiments file without touching the cached snapshot. */
+	internal suspend fun readSavedExperiments(): Set<Experiment> =
+		mutex.withLock {
+			withContext(Dispatchers.IO) { readExperimentsOn() }
+		}
+
+	/**
+	 * Writes every experiment to the sentinel file, leaving the cached snapshot alone. Goes through
+	 * a temp file and rename so an interrupted write cannot leave a truncated file.
+	 */
+	internal suspend fun saveExperiments(on: Set<Experiment>): Boolean =
+		mutex.withLock {
+			withContext(Dispatchers.IO) {
+				val json = JsonObject()
+				Experiment.entries.forEach { json.addProperty(it.name, if (it in on) EXPERIMENT_ON else EXPERIMENT_OFF) }
+				try {
+					val temp = flagFileResolver("$EXPERIMENTS_FILE_NAME.tmp")
+					try {
+						temp.writeText("$json\n")
+						if (!temp.renameTo(flagFileResolver(EXPERIMENTS_FILE_NAME))) {
+							throw IOException("Could not rename $temp")
+						}
+					} finally {
+						temp.delete()
+					}
+					true
+				} catch (e: IOException) {
+					logger.error("Failed to save experiments", e)
+					false
+				}
+			}
+		}
+
+	/**
+	 * Anything not explicitly "on" is off. An unreadable file only turns the experiments off: it
+	 * must not fail [load], which would drop every other flag with it.
+	 */
+	private fun readExperimentsOn(): Set<Experiment> =
+		try {
+			val file = flagFileResolver(EXPERIMENTS_FILE_NAME)
+			val json = if (file.exists()) JsonParser.parseString(file.readText()) else null
+			when {
+				json == null || json.isJsonNull -> {
+					emptySet()
+				}
+
+				else -> {
+					Experiment.entries.filterTo(mutableSetOf()) { experiment ->
+						val value = json.asJsonObject.get(experiment.name)
+						value != null && value.isJsonPrimitive && value.asString == EXPERIMENT_ON
+					}
+				}
+			}
+		} catch (e: Exception) {
+			logger.warn("Ignoring unreadable {}; every experiment is off", EXPERIMENTS_FILE_NAME, e)
+			emptySet()
+		}
+
 	/** Reads every flag file. Call under [mutex]. */
 	private suspend fun load() {
 		fun checkFlag(fileName: String) = flagFileResolver(fileName).exists()
@@ -164,6 +232,7 @@ object FeatureFlags {
 					logger.info("Loading feature flags...")
 					FlagsCache(
 						experimentsEnabled = checkFlag(EXPERIMENTS_FILE_NAME),
+						experimentsOn = readExperimentsOn(),
 						debugLoggingEnabled = checkFlag(LOGD_FILE_NAME),
 						emulatorUseEnabled = checkFlag(EMULATOR_FILE_NAME),
 						reprieveEnabled = checkFlag(REPRIEVE_FILE_NAME),

@@ -462,6 +462,7 @@ dependencies {
 	implementation(projects.lookup)
 	implementation(projects.preferences)
 	implementation(projects.resources)
+	implementation(projects.security)
 	implementation(projects.treeview)
 	implementation(projects.templatesApi)
 	implementation(projects.templatesImpl)
@@ -537,6 +538,7 @@ evaluationDependsOn(":quickbuild:daemon")
 // The assets plugin bundles its release AAR (ADFA-7131).
 evaluationDependsOn(":subprojects:sqlite-debugger")
 evaluationDependsOn(":subprojects:sqlite-rewrite-runtime")
+evaluationDependsOn(":subprojects:target-runtime")
 
 // ADFA-4931: jars the daemon loads from the on-device Gradle distribution instead of shipping its
 // own copy, since `gradle-dists/` and `quickbuild/` both sit under <ANDROIDIDE_HOME>.

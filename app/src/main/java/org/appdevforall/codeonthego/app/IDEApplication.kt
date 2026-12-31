@@ -43,13 +43,21 @@ import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.commands.CommandRegistry
 import org.appdevforall.codeonthego.commands.IdeCommands
+import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.di.coreModule
 import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
 import org.appdevforall.codeonthego.di.templateModule
+import org.appdevforall.codeonthego.editor.floating.registerInstantHide
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
 import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
+import org.appdevforall.codeonthego.launchershortcuts.LauncherShortcutHooks
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
+import org.appdevforall.codeonthego.security.DisguiseProcess
+import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.security.WipeService
+import org.appdevforall.codeonthego.security.WipeServiceProvider
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
 import org.appdevforall.codeonthego.utils.isAtLeastR
@@ -62,6 +70,7 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.lang.Thread.UncaughtExceptionHandler
+import kotlin.system.exitProcess
 
 const val EXIT_CODE_CRASH = 1
 
@@ -86,8 +95,12 @@ internal fun logCrashInUnitTest(
 class IDEApplication :
 	BaseApplication(),
 	Configuration.Provider,
+	WipeServiceProvider,
 	Application.ActivityLifecycleCallbacks by ActivityLifecycleCallbacksDelegate() {
 	val coroutineScope = MainScope() + CoroutineName("ApplicationScope")
+
+	/** Instant Wipe (ADFA-6510) entry point; resolved from `:security` surfaces via this Application. */
+	override val wipeService: WipeService by lazy { AppWipeService(this) }
 
 	internal var uncaughtExceptionHandler: UncaughtExceptionHandler? = null
 	private var _foregroundActivity = MutableStateFlow<Activity?>(null)
@@ -212,14 +225,43 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
+		if (DisguiseProcess.isApart(this)) {
+			// The disguise's own process (ADFA-40) runs the game, and the wiper's (ADFA-6510) waits for a
+			// wipe: nothing of the IDE, no components, no telemetry. A crash there ends it without a word:
+			// the system's crash dialog would name the IDE.
+			Thread.setDefaultUncaughtExceptionHandler { _, _ -> exitProcess(EXIT_CODE_CRASH) }
+			super.onCreate()
+			return
+		}
 		uncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
 		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
+		if (isUserUnlocked && Neutralization.isNeutralized(this)) {
+			// A wiped install (ADFA-6510) runs nothing of the IDE, which would make folders again, the
+			// projects folder among them: its first screen goes to the disguise, which finishes the wipe if
+			// it was cut short, and ends this process.
+			InstantHide.register(this) { _, _ -> }
+			return
+		}
 		// Before any activity exists, so Samsung's shared clipboard manager
 		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
+		// The launcher shortcuts go with every hide and wipe and come back when a hide ends (ADFA-7375); a
+		// project switch the editor holds is dropped, so it cannot open as the editor closes.
+		val shortcutHooks =
+			LauncherShortcutHooks(
+				publisher = { GlobalContext.get().get<AppShortcutPublisher>() },
+				pendingOpen = { GlobalContext.get().get<PendingDeepLinkOpen>() },
+			)
+		// Instant Hide (ADFA-40) on every activity and floating window.
+		registerInstantHide(
+			this,
+			coroutineScope,
+			onConceal = { _, quiet -> shortcutHooks.conceal(quiet) },
+			onReveal = { shortcutHooks.reveal() },
+		)
 
 		// @devs: looking to initialize a component at application startup?
 		// first, decide whether the component you want to initialize can be
@@ -293,6 +335,8 @@ class IDEApplication :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// First: the branches below log and report, and the one before unlock has no check of its own.
+		CredentialProtectedApplicationLoader.endIfWiped()
 		if (isNonFatalGcCleanupFailure(exception)) {
 			logger.warn("Non-fatal: ZipFile GC cleanup failed with I/O error", exception)
 			return

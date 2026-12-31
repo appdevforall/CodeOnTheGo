@@ -17,10 +17,12 @@
 
 package org.appdevforall.codeonthego.models
 
+import android.content.Context
 import android.content.Intent
 import android.os.Parcelable
 import androidx.core.content.IntentCompat
 import kotlinx.parcelize.Parcelize
+import org.appdevforall.codeonthego.security.InstantHide
 
 /**
  * What a launcher shortcut (a long-press on the app icon) asks for (ADFA-3010). [ShortcutActivity]
@@ -55,12 +57,17 @@ sealed interface ShortcutRequest : Parcelable {
 		/**
 		 * The request [ShortcutActivity] put on [intent], or null. Null too when Android relaunches the task
 		 * from Recents: it replays the hand-off as the task's base intent, long after rule 3 checked the
-		 * project, which may since have been closed or deleted.
+		 * project, which may since have been closed or deleted; and null while Instant Hide or Instant Wipe
+		 * conceals the IDE (ADFA-7375): a leftover shortcut must never open a screen or a project then.
 		 */
-		fun from(intent: Intent?): ShortcutRequest? =
-			intent
-				?.takeIf { it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 }
-				?.let { IntentCompat.getParcelableExtra(it, EXTRA_KEY, ShortcutRequest::class.java) }
+		fun from(
+			context: Context,
+			intent: Intent?,
+		): ShortcutRequest? {
+			if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+			if (InstantHide.isConcealed(context)) return null
+			return IntentCompat.getParcelableExtra(intent, EXTRA_KEY, ShortcutRequest::class.java)
+		}
 
 		/**
 		 * The request for an intent action, or null for any action this app did not define, or for

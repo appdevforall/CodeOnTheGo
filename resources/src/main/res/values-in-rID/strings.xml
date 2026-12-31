@@ -836,7 +836,7 @@
 	<string name="msg_export_apk_quick_build">APK terbaru adalah aplikasi muat ulang langsung milik Quick Build. Jalankan aplikasi sekali untuk mem-build APK biasa, lalu ekspor.</string>
 	<string name="msg_export_build_running">Build sedang berjalan. Ekspor setelah selesai.</string>
 	<string name="title_experiment_flavor">Percobaan</string>
-	<string name="title_experiments_on">Eksperimen aktif</string>
+	<string name="title_experiments">Eksperimen</string>
 	<string name="msg_experimental_flavor">Anda menggunakan varian %1$s dari %3$s pada perangkat %2$s. Konfigurasi ini mungkin berfungsi, tetapi akan mengurangi kinerja dan berpotensi menimbulkan risiko keamanan. Sebaiknya hindari menggunakan konfigurasi ini jika memungkinkan.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Sematkan nomor baris</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Kunci nomor baris agar tetap terlihat saat menggulir secara horizontal.</string>
@@ -901,7 +901,6 @@
 	<string name="summary_open_source_licenses">Lihat lisensi sumber terbuka.</string>
 	<string name="idepref_jdkVersion_title">Versi JDK</string>
 	<string name="idepref_jdkVersion_summary">Pilihan saat ini: %1$s (perlu dimulai ulang jika diubah)</string>
-	<string name="ide_setup_in_progress">Proses penyiapan sedang berlangsung</string>
 	<string name="ide_setup_complete">Penyiapan %1$s selesai.</string>
 	<string name="msg_complete_ide_setup">Selesaikan penyiapan IDE untuk melanjutkan.</string>
 	<string name="debugger_title">Debugger</string>

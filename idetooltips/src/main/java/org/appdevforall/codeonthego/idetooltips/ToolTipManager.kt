@@ -385,8 +385,10 @@ object TooltipManager {
 		dismissActiveTooltip()
 
 		activePopupWindow = popupWindow
+		ActiveTooltip.shown(popupWindow, anchorView)
 		popupWindow.setOnDismissListener {
 			cancelScheduledDismiss()
+			ActiveTooltip.dismissed(popupWindow)
 			if (activePopupWindow === popupWindow) {
 				activePopupWindow = null
 			}

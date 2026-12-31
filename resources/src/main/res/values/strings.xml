@@ -114,6 +114,8 @@
 	<string name="msg_addons_failed">Some plugins or templates could not be installed or started:\n%1$s</string>
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class of the app that this version lacks. %1$s is the class name, such as org.appdevforall.codeonthego.plugins.extensions.NewThing. -->
 	<string name="msg_addon_may_need_newer_app">It may need a newer %2$s: class %1$s is missing.</string>
+	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class that only older versions of the app had. %1$s is the class name, such as com.itsaky.androidide.plugins.IPlugin, %2$s the app name. -->
+	<string name="msg_addon_needs_update">It was made for an older %2$s and needs an update: class %1$s is missing.</string>
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: a class of the plugin's own, or of a library, could not be found. %1$s is the class name. -->
 	<string name="msg_addon_class_missing">Its code could not be loaded: class %1$s is missing.</string>
 	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
@@ -184,6 +186,7 @@
 	<string name="msg_deeplink_invalid_link">This link could not be opened.</string>
 	<string name="msg_deeplink_setup_incomplete">Finish setting up %1$s, then open this link again.</string>
 	<string name="msg_shortcut_project_missing">This project no longer exists.</string>
+	<string name="shortcut_project_unavailable">Project unavailable</string>
 	<string name="msg_shortcut_setup_incomplete">Finish setting up %1$s, then choose the shortcut again.</string>
 	<string name="msg_deeplink_project_not_found">No project named \"%s\" was found.</string>
 	<string name="msg_deeplink_file_not_found">File \"%s\" was not found in the project.</string>
@@ -869,6 +872,18 @@
 	<string name="wizard_module_type">Module type</string>
 	<string name="msg_invalid_module_name">Invalid Gradle module name</string>
 	<string name="msg_value_empty">Value is empty</string>
+	<plurals name="msg_files_too_large_to_open">
+		<item quantity="one">Can\'t open %1$s. The file is too large for the editor (limit: %2$s).</item>
+		<item quantity="other">Can\'t open %1$s. The files are too large for the editor (limit: %2$s).</item>
+	</plurals>
+	<plurals name="msg_files_too_large_closed">
+		<item quantity="one">Closed %1$s. The file is now too large for the editor (limit: %2$s).</item>
+		<item quantity="other">Closed %1$s. The files are now too large for the editor (limit: %2$s).</item>
+	</plurals>
+	<plurals name="msg_files_too_large_kept">
+		<item quantity="one">Kept %1$s open because it has unsaved changes. The file on disk is now too large for the editor (limit: %2$s). Saving will replace it.</item>
+		<item quantity="other">Kept %1$s open because they have unsaved changes. The files on disk are now too large for the editor (limit: %2$s). Saving will replace them.</item>
+	</plurals>
 	<string name="msg_file_not_exist">File does not exist</string>
 	<string name="msg_path_must_be_file">Must be path to a file</string>
 	<string name="msg_classname_with_keywords">Class name contains keywords</string>
@@ -956,7 +971,9 @@
 	<string name="msg_export_apk_quick_build">The latest APK is Quick Build\'s live-reload app. Run the app once to build a regular APK, then export it.</string>
 	<string name="msg_export_build_running">A build is running. Export when it finishes.</string>
 	<string name="title_experiment_flavor">Experimental</string>
-	<string name="title_experiments_on">Experiments on</string>
+	<string name="title_experiments">Experiments</string>
+	<string name="msg_experiments_saved">Experiments saved. Force-stop and reopen %1$s to apply them.</string>
+	<string name="msg_experiments_save_failed">Could not save experiments. Check that %1$s can access the Download folder.</string>
 	<string name="msg_experimental_flavor">You are using %1$s variant of %3$s on a %2$s device. This configuration may work, but it\'ll result in reduced performance and possible security vulnerabilities. Please avoid using this configuration whenever possible.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Pin line numbers</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Locks line numbers in view so they stay visible when scrolling horizontally.</string>
@@ -1021,7 +1038,21 @@
 	<string name="summary_open_source_licenses">View open source licenses.</string>
 	<string name="idepref_jdkVersion_title">JDK version</string>
 	<string name="idepref_jdkVersion_summary">Currently selected: %1$s (requires restart if changed)</string>
-	<string name="ide_setup_in_progress">Setup is in progress</string>
+	<string name="setup_title">Setting up %1$s</string>
+	<string name="setup_subtitle">This can take 10 minutes or more on older devices. Keep the app open.</string>
+	<string name="setup_percent">%1$d%%</string>
+	<string name="setup_elapsed">Elapsed %1$s</string>
+	<string name="setup_files">%1$,d / %2$,d files</string>
+	<string name="setup_last_step_note">This is the last step. It can take several minutes.</string>
+	<string name="setup_step_done">Done</string>
+	<string name="setup_step_in_progress">In progress</string>
+	<string name="setup_step_gradle">Gradle</string>
+	<string name="setup_step_android_sdk">Android SDK</string>
+	<string name="setup_step_libraries">Libraries</string>
+	<string name="setup_step_documentation">Documentation</string>
+	<string name="setup_step_templates_plugins">Templates and plugins</string>
+	<string name="setup_step_terminal_extract">Extracting terminal tools</string>
+	<string name="setup_step_terminal_configure">Configuring terminal tools</string>
 	<string name="ide_setup_complete">%1$s setup complete.</string>
 	<string name="msg_complete_ide_setup">Please complete the IDE setup to continue.</string>
 	<string name="debugger_title">Debugger</string>
