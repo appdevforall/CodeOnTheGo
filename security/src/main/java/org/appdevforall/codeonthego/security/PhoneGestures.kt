@@ -94,11 +94,14 @@ object PhoneGestures {
 		;
 
 		companion object {
-			/** The maker of this phone, or null when it is not known for three-finger gestures. */
-			fun ofThisPhone(): Maker? {
-				val names = setOf(Build.MANUFACTURER.orEmpty().lowercase(), Build.BRAND.orEmpty().lowercase())
-				return entries.firstOrNull { maker -> maker.brands.any { it in names } }
-			}
+			/**
+			 * The maker of this phone, or null when it is not known for three-finger gestures. The brand first: one
+			 * company can make the phones of another brand, with other settings.
+			 */
+			fun ofThisPhone(): Maker? =
+				listOf(Build.BRAND, Build.MANUFACTURER).firstNotNullOfOrNull { name ->
+					entries.firstOrNull { name.orEmpty().lowercase() in it.brands }
+				}
 		}
 	}
 

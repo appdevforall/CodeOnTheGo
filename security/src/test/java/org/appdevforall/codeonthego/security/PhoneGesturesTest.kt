@@ -113,6 +113,8 @@ class PhoneGesturesTest {
 		assertThat(PhoneGestures.status(context)).isEqualTo(Status.MAY_TAKE)
 		phone("motorola")
 		assertThat(PhoneGestures.Maker.ofThisPhone()).isEqualTo(PhoneGestures.Maker.MOTOROLA)
+		phone("OPPO", brand = "realme")
+		assertThat(PhoneGestures.Maker.ofThisPhone()).isEqualTo(PhoneGestures.Maker.REALME)
 	}
 
 	@Test
