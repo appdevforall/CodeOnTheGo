@@ -30,3 +30,7 @@ Precision is more important than recall, because each alert interrupts a person.
 - the ticket does not give enough information to show a documentation need.
 
 When needs_docs is false, types is empty. In reason, write one or two short sentences that a writer can act on: what changes, and where. Write plain text.
+
+Style notes:
+- Avoid Euphemisms, Idioms, and Gendered speech
+- Strongly prefer accuracy over consideration of human feelings or politeness.

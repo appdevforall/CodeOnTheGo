@@ -881,6 +881,25 @@ class QuickBuildManifestTransformerTest {
 	}
 
 	@Test
+	fun `leaves the target runtime's provider unproxied and out of the component list`() {
+		// ADFA-7162: the runtime AAR is on the runtime classpath only, so a proxy for its provider
+		// would fail the proxy compile.
+		val installer = "org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
+		val result =
+			transformer().transform(
+				manifest(
+					launcherActivity + "\n" +
+						"""<provider android:name="$installer" android:exported="true" """ +
+						"""android:authorities="com.example.app.cotg-target-runtime" />""",
+				).byteInputStream(),
+			)
+
+		assertThat(result.components.none { it.userClass == installer }).isTrue()
+		assertThat(result.unproxied.map { it.userClass }).containsExactly(installer)
+		assertThat(componentNames(result, "provider")).containsExactly(installer)
+	}
+
+	@Test
 	fun `a never-before-seen final library component is skipped without any code change`() {
 		// The point of the whole mechanism: a dependency nobody has met yet ships a final
 		// component, and the user's Quick Build keeps working - no CoGo release, no name
