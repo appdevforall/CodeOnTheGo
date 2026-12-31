@@ -66,6 +66,7 @@ public class ParseTreeTest {
 
 			arrayInMemory(app);
 			editArrayInMemory();
+			guest();
 			statementTrees(app, srv);
 			statementPlans(app, srv);
 			check(NativeBridge.parseTree(srv, "PRAGMA user_version", 65536) == null, "a PRAGMA has no tree");
@@ -130,6 +131,10 @@ public class ParseTreeTest {
 		check(((Object[]) ((java.util.List<?>) r[1]).get(0))[0].equals(0L), "the next one is empty");
 		NativeBridge.close(h);
 		check(Helper.exec(app, "ROLLBACK") == 0, "rollback");
+	}
+
+	static Object cell(Object[] result) {
+		return ((Object[]) ((java.util.List<?>) result[1]).get(0))[0];
 	}
 
 	static void check(boolean ok, String what) {
@@ -201,6 +206,75 @@ public class ParseTreeTest {
 		}
 	}
 
+	/** The user's SQL in a transaction of the app's that is not saved yet. */
+	static void guest() throws Exception {
+		long never = Long.MAX_VALUE / 2;
+		String path = Files.createTempDirectory("guest").resolve("app.db").toString();
+		long app = Helper.open(path);
+		check(Helper.exec(app, "CREATE TABLE g(id INTEGER PRIMARY KEY, s UNIQUE)") == 0, "guest: schema");
+		NativeBridge.trackChanges(app, true);
+		check(Helper.exec(app, "BEGIN IMMEDIATE; INSERT INTO g VALUES(7, 'a'), (8, 'b'), (9, 'c')") == 0, "guest: the app's rows");
+		String own = "SELECT changes() || ' ' || last_insert_rowid()";
+		Object[] none = new Object[0];
+		Object[] r = guest(app, "SELECT count(*) FROM changed_rows WHERE table_name = ?", new Object[]{"g"}, never, false);
+		check(cell(r).equals(3L) && ((long[]) r[4])[0] == 0 && ((long[]) r[4])[2] == 0, "guest: the changed rows");
+		r = guest(app, "UPDATE g SET s = ? WHERE id > 7 RETURNING id", new Object[]{null}, never, true);
+		check(((long[]) r[4])[0] == 2 && ((long[]) r[4])[1] == Long.MIN_VALUE && cell(r).equals(8L), "guest: an UPDATE's counts and rows");
+		r = guest(app, "INSERT INTO g VALUES(20, 'z')", none, never, true);
+		check(((long[]) r[4])[0] == 1 && ((long[]) r[4])[1] == 20, "guest: an INSERT's counts");
+		check(cell(guest(app, own, none, never, false)).equals("3 " + Long.MIN_VALUE), "guest: changes() stays the app's");
+		check(Helper.exec(app, "CREATE TEMP TABLE own AS " + own) == 0, "guest: the app asks");
+		check(cell(guest(app, "SELECT * FROM own", none, never, false)).equals("3 9"), "guest: the app's counts are as it left them: "
+				+ cell(guest(app, "SELECT * FROM own", none, never, false)));
+
+		check(guestError(app, "DELETE FROM g", never, false).startsWith("23 "), "guest: a query cannot write");
+		check(guestError(app, "SELECT 1", never, true).contains("only an INSERT"), "guest: a write cannot read");
+		check(guestError(app, "WITH w AS (SELECT 1) SELECT * FROM w", never, true).contains("does not write"), "guest: nor WITH");
+		check(guestError(app, "DELETE FROM g; SELECT 1", never, true).contains("more than one"), "guest: one statement");
+		check(guestError(app, "INSERT INTO g VALUES(21, 'z')", never, true).startsWith("2067 ")
+				|| guestError(app, "INSERT INTO g VALUES(21, 'z')", never, true).startsWith("19 "),
+				"guest: a constraint: "
+						+ guestError(app, "INSERT INTO g VALUES(21, 'z')", never, true));
+		check(guestError(app, "SELECT 1", 1, false).startsWith("9 "), "guest: too late to start");
+		check(NativeBridge.transaction(app) == 7, "guest: the transaction is still open");
+
+		String endless = "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n";
+		check(guestError(app, endless, System.currentTimeMillis() + 100, false).contains("time limit"), "guest: a query's time limit");
+		Thread cancel = new Thread(() -> {
+			while (!NativeBridge.interrupt(app))
+				Thread.yield();
+		});
+		cancel.start();
+		check(guestError(app, endless, never, false).startsWith("9 "), "guest: a cancelled query");
+		cancel.join();
+		check(NativeBridge.transaction(app) == 7, "guest: a stopped query leaves the transaction");
+		check(Helper.exec(app, "COMMIT") == 0, "guest: the app commits");
+		check(guestError(app, "DELETE FROM g", never, true).contains("no transaction"), "guest: no write without a transaction");
+		check(Helper.exec(app, "BEGIN IMMEDIATE") == 0, "guest: another transaction");
+		check(cell(guest(app, "SELECT count(*) FROM g WHERE s IS NULL", none, never, false)).equals(2L), "guest: what was saved");
+		String writes = "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) INSERT INTO g(s) SELECT NULL FROM n";
+		check(guestError(app, writes, System.currentTimeMillis() + 100, true).contains("time limit"), "guest: a write's time limit");
+		check(NativeBridge.transaction(app) == 0, "guest: which ends the transaction");
+		NativeBridge.abortTransaction(app);
+		check(NativeBridge.transaction(app) == 1, "guest: and leaves an empty one for the app");
+		check(Helper.exec(app, "ROLLBACK") == 0, "guest: which it ends");
+		check(Helper.close(app) == 0, "guest: close");
+	}
+
+	/** The plan is made there too, and leaves nothing behind that the app or get_events could see. */
+	static Object[] guest(long app, String sql, Object[] args, long deadline, boolean writes) throws DebugEngineException {
+		return NativeBridge.runAsGuest(app, sql, sql.getBytes(StandardCharsets.UTF_8), args, null, 0, 10, 100, 100, 1000, deadline, writes);
+	}
+
+	static String guestError(long app, String sql, long deadline, boolean writes) {
+		try {
+			guest(app, sql, new Object[0], deadline, writes);
+			return "none";
+		} catch (DebugEngineException e) {
+			return e.sqliteCode + " " + e.getMessage();
+		}
+	}
+
 	/** Whether condition is true on the app's connection: json() of an x is an error, which 1 / 0 is not. */
 	static boolean holds(long app, String condition) {
 		return Helper.exec(app, "SELECT json(iif(" + condition + ", '1', 'x'))") == 0;
@@ -231,7 +305,6 @@ public class ParseTreeTest {
 		check(first.length == 0 ? r.length == 2 : r.length > 4 && r[4].equals(first[0]), "the plan of " + sql + ": " + String.join(", ", r));
 	}
 
-	/** The plan is made there too, and leaves nothing behind that the app or get_events could see. */
 	static void statementPlans(long app, long srv) throws DebugEngineException {
 		check(Helper.exec(app, "CREATE TABLE u(a, b); CREATE INDEX u_a ON u(a); INSERT INTO u VALUES(1, 1), (2, 2), (3, 3)") == 0, "u");
 		long before = lastEvent();

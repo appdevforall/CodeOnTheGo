@@ -5,6 +5,7 @@ import org.appdevforall.sqlitedebugger.engine.DebugEngine
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.Event
 import org.appdevforall.sqlitedebugger.engine.EventKind
+import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
@@ -337,6 +338,22 @@ class DatabaseTools internal constructor(
 			return out
 		}
 
+		internal fun encodeWrite(result: ExecuteResult): JSONObject {
+			// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
+			val out =
+				if (result.rows.columns.isEmpty()) {
+					JSONObject()
+				} else {
+					encodeResult(result.rows, 0).also {
+						it.remove("offset")
+						it.remove("next_offset")
+					}
+				}
+			return out
+				.put("changes", encodeLong(result.changes))
+				.put("last_insert_rowid", result.lastInsertRowid?.let { encodeLong(it) } ?: JSONObject.NULL)
+		}
+
 		/** The cut cells as `[row, column]` pairs, the row relative to the rows in [result]. */
 		private fun truncatedCellIndexes(result: QueryResult): JSONArray {
 			val out = JSONArray()
@@ -345,6 +362,42 @@ class DatabaseTools internal constructor(
 			for (i in result.truncatedCellIndexes.sorted()) out.put(JSONArray().put((i / columns).toInt()).put((i % columns).toInt()))
 			return out
 		}
+
+		/** Values to bind: by position when [names] is null, else `names[i]` names the parameter of `values[i]`. */
+		internal class Bind(
+			val values: List<Any?>,
+			val names: List<String>?,
+		) {
+			companion object {
+				val NONE = Bind(emptyList(), null)
+			}
+		}
+
+		internal fun bindArgs(args: JSONObject): Bind =
+			when (val raw = args.opt("args")) {
+				null, JSONObject.NULL -> {
+					Bind.NONE
+				}
+
+				is JSONArray -> {
+					Bind((0 until raw.length()).map { i -> bindable(raw.opt(i), "args[$i]") }, null)
+				}
+
+				is JSONObject -> {
+					val names =
+						raw
+							.keys()
+							.asSequence()
+							.sorted()
+							.toList()
+					names.forEach { if (it.isEmpty()) throw McpToolError("args has an empty name.") }
+					Bind(names.map { bindable(raw.opt(it), "args.$it") }, names)
+				}
+
+				else -> {
+					throw McpToolError("args must be an array or an object.")
+				}
+			}
 
 		fun quoteIdentifier(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
 	}
@@ -1006,19 +1059,7 @@ class DatabaseTools internal constructor(
 		}
 		val limits = QueryLimits(maxRows, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, bind.names, limits, call.deadline) }
-		// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
-		val out =
-			if (result.rows.columns.isEmpty()) {
-				JSONObject()
-			} else {
-				encodeResult(result.rows, 0).also {
-					it.remove("offset")
-					it.remove("next_offset")
-				}
-			}
-		return out
-			.put("changes", encodeLong(result.changes))
-			.put("last_insert_rowid", result.lastInsertRowid?.let { encodeLong(it) } ?: JSONObject.NULL)
+		return encodeWrite(result)
 	}
 
 	/** Room creates room_master_table in every database it opens; read on the read-only connection. */
@@ -2683,42 +2724,6 @@ class DatabaseTools internal constructor(
 
 	private fun engineError(e: DebugEngineException) =
 		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", sqliteCodeDetails(e.sqliteCode))
-
-	/** Values to bind: by position when [names] is null, else `names[i]` names the parameter of `values[i]`. */
-	private class Bind(
-		val values: List<Any?>,
-		val names: List<String>?,
-	) {
-		companion object {
-			val NONE = Bind(emptyList(), null)
-		}
-	}
-
-	private fun bindArgs(args: JSONObject): Bind =
-		when (val raw = args.opt("args")) {
-			null, JSONObject.NULL -> {
-				Bind.NONE
-			}
-
-			is JSONArray -> {
-				Bind((0 until raw.length()).map { i -> bindable(raw.opt(i), "args[$i]") }, null)
-			}
-
-			is JSONObject -> {
-				val names =
-					raw
-						.keys()
-						.asSequence()
-						.sorted()
-						.toList()
-				names.forEach { if (it.isEmpty()) throw McpToolError("args has an empty name.") }
-				Bind(names.map { bindable(raw.opt(it), "args.$it") }, names)
-			}
-
-			else -> {
-				throw McpToolError("args must be an array or an object.")
-			}
-		}
 }
 
 /** Runs the idle check later; a test seam, the real one is [TimerIdleScheduler]. */

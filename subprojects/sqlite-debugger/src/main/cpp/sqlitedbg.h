@@ -301,6 +301,34 @@ int sqlitedbg_running(sqlite3 *db);
 // message_bytes, 0 for none), and its extended code is returned.
 int sqlitedbg_end_undo(sqlite3 *db, int undo, char *message, size_t message_bytes);
 
+// How many changes of one transaction sqlitedbg_track_changes keeps, at 16 bytes each.
+#define SQLITEDBG_MAX_CHANGES 100000
+
+// With on 1 starts a list of the rows that db changes from now on, dropping any earlier list; with 0 ends it. The list is a table
+// that only the statements of a guest (sqlitedbg_begin_guest) can read: changed_rows(table_name, row_id, change), one row for
+// each change in order, triggers and foreign key actions included, where change is insert, update or delete. SQLite does not
+// report the rows of a WITHOUT ROWID table, nor those that a REPLACE or a DELETE without a WHERE removes, and a change that
+// was undone stays in the list. It uses db's one update hook, in place of any that an app's own extension set. Returns as
+// sqlitedbg_wait_out_pauses.
+int sqlitedbg_track_changes(sqlite3 *db, int on);
+
+// How many changes are not in the list because it is full; 0 without one.
+int64_t sqlitedbg_changes_left_out(sqlite3 *db);
+
+// Until sqlitedbg_end_guest db, which runs no statement, runs the user's and not the app's: they make no events, may do only
+// what a server connection's may (sqlitedbg_open_server), and wait for locks no longer than the app would without a pause.
+// With writes 1 they may write, inside the app's open transaction and in a savepoint. Returns as sqlitedbg_wait_out_pauses,
+// or SQLITE_MISUSE for writes without a transaction.
+int sqlitedbg_begin_guest(sqlite3 *db, int writes);
+
+// Ends that, and with keep 0 undoes what they wrote. SQLite rolls the whole transaction back when a write is interrupted or, for
+// a query too, the disk is full: sqlite3_get_autocommit tells. sqlitedbg_abort_transaction must follow then, as the app does not
+// know.
+int sqlitedbg_end_guest(sqlite3 *db, int keep);
+
+// Whether sql (UTF-8, ending in 0) starts as an INSERT, UPDATE, DELETE, REPLACE or WITH.
+int sqlitedbg_is_dml(const char *sql);
+
 // Server connections
 
 #define SQLITEDBG_SERVER_BUSY_MS 3000

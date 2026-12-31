@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -3013,6 +3014,144 @@ static void running_fn(sqlite3_context *ctx, int n, sqlite3_value **v) {
 	sqlite3_result_int(ctx, sqlitedbg_running(sqlite3_context_db_handle(ctx)));
 }
 
+// Runs the user's sql on db; returns what it or ending it does, and keeps it if it worked.
+static int run_guest(sqlite3 *db, const char *sql, int writes) {
+	int rc = sqlitedbg_begin_guest(db, writes);
+	if (rc != SQLITE_OK) return rc;
+	rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
+	int ended = sqlitedbg_end_guest(db, rc == SQLITE_OK);
+	return rc != SQLITE_OK ? rc : ended;
+}
+
+static int guest_int(sqlite3 *db, const char *sql) {
+	CHECK_EQ(sqlitedbg_begin_guest(db, 0), SQLITE_OK);
+	int n = int_of(db, sql);
+	CHECK_EQ(sqlitedbg_end_guest(db, 1), SQLITE_OK);
+	return n;
+}
+
+// ADFA-7872: the user's SQL inside the app's open transaction, and the rows that changed.
+static void test_guest(void) {
+	char path[512];
+	snprintf(path, sizeof path, "%s/guest.db", g_dir);
+	sqlite3 *a, *b;
+	CHECK_EQ(sqlite3_open(path, &a), SQLITE_OK);
+	CHECK_EQ(sqlite3_open(path, &b), SQLITE_OK);
+	exec_ok(a, "CREATE TABLE t(id INTEGER PRIMARY KEY, x UNIQUE); CREATE TABLE log(x);"
+	           "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(new.x); END; INSERT INTO t VALUES(1, 1)");
+	CHECK_EQ(sqlitedbg_track_changes(a, 1), SQLITE_OK);
+	exec_ok(a, "BEGIN IMMEDIATE; INSERT INTO t VALUES(5, 50); UPDATE t SET x = 2 WHERE id = 1");
+
+	batch events;
+	uint64_t cursor = 0;
+	size_t read;
+	do {
+		read_all(cursor, &events);
+		cursor = events.next;
+		read = events.count;
+		batch_free(&events);
+	} while (read > 0);
+
+	// what is not saved yet, and which rows
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM t"), 2);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows"), 3);
+	CHECK_EQ(guest_int(a, "SELECT row_id FROM changed_rows WHERE table_name = 't' AND change = 'insert'"), 5);
+	CHECK_EQ(guest_int(a, "SELECT row_id FROM changed_rows WHERE change = 'update'"), 1);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows WHERE table_name = 'log'"), 1);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows c JOIN changed_rows d ON c.row_id = d.row_id"), 3);
+	// only data, and a query changes none
+	CHECK_EQ(run_guest(a, "DELETE FROM t", 0), SQLITE_AUTH);
+	static const char *const refused[] = {"COMMIT", "ROLLBACK", "SAVEPOINT s", "RELEASE sqlitedbg_guest", "PRAGMA foreign_keys = 1",
+	                                      "ATTACH ':memory:' AS m"};
+	for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK_EQ(run_guest(a, refused[i], 1), SQLITE_AUTH);
+	CHECK_EQ(sqlitedbg_transaction(a), 7);
+	// an edit, with its trigger, and one that fails halfway
+	CHECK_EQ(run_guest(a, "INSERT INTO t VALUES(6, 60)", 1), SQLITE_OK);
+	CHECK_EQ(run_guest(a, "INSERT OR FAIL INTO t VALUES(7, 70), (8, 60)", 1), SQLITE_CONSTRAINT);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM t"), 3);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM log"), 3);
+	// a list that grows while it is read ends
+	CHECK_EQ(run_guest(a, "INSERT INTO log SELECT row_id FROM changed_rows", 1), SQLITE_OK);
+	CHECK(guest_int(a, "SELECT count(*) FROM log") < 20);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM t"), 1);
+	exec_ok(a, "COMMIT");
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM t"), 3);
+	// the app has no such table, and its events show only its own: that query, and b's two
+	CHECK(sqlite3_exec(a, "SELECT * FROM changed_rows", NULL, NULL, NULL) == SQLITE_ERROR);
+	read_all(cursor, &events);
+	int statements = 0;
+	for (size_t k = 0; k < events.count; k++)
+		statements += events.events[k].kind == SQLITEDBG_EVENT_STATEMENT && strstr(events.events[k].sql, "COMMIT") == NULL;
+	CHECK_EQ(statements, 3);
+	batch_free(&events);
+
+	// no write without a transaction
+	CHECK_EQ(run_guest(a, "DELETE FROM t", 1), SQLITE_MISUSE);
+	CHECK_EQ(sqlitedbg_track_changes(a, 0), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_begin_guest(a, 0), SQLITE_OK);
+	CHECK_EQ(sqlite3_exec(a, "SELECT * FROM changed_rows", NULL, NULL, NULL), SQLITE_ERROR);
+	CHECK_EQ(sqlitedbg_end_guest(a, 1), SQLITE_OK);
+
+	// an edit that ends the transaction: the app's later statements still find one, without a lock
+	exec_ok(a, "BEGIN IMMEDIATE; INSERT INTO t VALUES(9, 90)");
+	CHECK_EQ(run_guest(a, "INSERT OR ROLLBACK INTO t VALUES(10, 60)", 1), SQLITE_CONSTRAINT);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_OPEN);
+	exec_ok(a, "ROLLBACK");
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_ERROR);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM t"), 3);
+
+	// a query that has to write the transaction's rows to a full disk ends it too
+	exec_ok(a, "PRAGMA cache_size = 5; BEGIN IMMEDIATE; WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)"
+	           " INSERT INTO log SELECT randomblob(900) FROM n; UPDATE log SET x = zeroblob(901) WHERE rowid % 2");
+	struct rlimit whole, none;
+	getrlimit(RLIMIT_FSIZE, &whole);
+	none = whole;
+	none.rlim_cur = 1;
+	signal(SIGXFSZ, SIG_IGN);
+	setrlimit(RLIMIT_FSIZE, &none);
+	int full = run_guest(a, "SELECT sum(length(x)) FROM log", 0);
+	setrlimit(RLIMIT_FSIZE, &whole);
+	CHECK(full != SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	exec_ok(a, "ROLLBACK");
+
+	// another writer is not waited for as long as this pause lasts: it could be waiting for this one
+	CHECK_EQ(sqlite3_busy_timeout(a, 20), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_wait_out_pauses(a, 1), SQLITE_OK);
+	sqlitedbg_pause_with_locks(1);
+	exec_ok(b, "BEGIN IMMEDIATE");
+	exec_ok(a, "BEGIN");
+	CHECK_EQ(run_guest(a, "DELETE FROM log", 1), SQLITE_BUSY);
+	exec_ok(a, "ROLLBACK");
+	exec_ok(b, "ROLLBACK");
+	sqlitedbg_pause_with_locks(0);
+
+	// inside the savepoint of a statement that can be undone
+	exec_ok(a, "BEGIN");
+	CHECK_EQ(sqlitedbg_begin_undo(a, "DELETE FROM log"), 1);
+	exec_ok(a, "DELETE FROM log");
+	CHECK_EQ(run_guest(a, "INSERT INTO log VALUES(1)", 1), SQLITE_OK);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM log"), 1);
+	CHECK_EQ(sqlitedbg_end_undo(a, 1, NULL, 0), SQLITE_OK);
+	CHECK(int_of(a, "SELECT count(*) FROM log") > 1);
+	exec_ok(a, "COMMIT");
+
+	// the list is limited, and a new one empty
+	CHECK_EQ(sqlitedbg_track_changes(a, 1), SQLITE_OK);
+	exec_ok(a, "BEGIN; WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100005) INSERT INTO log SELECT i FROM n");
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows"), SQLITEDBG_MAX_CHANGES);
+	CHECK_EQ(sqlitedbg_changes_left_out(a), 5);
+	exec_ok(a, "ROLLBACK");
+	CHECK_EQ(sqlitedbg_track_changes(a, 1), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_changes_left_out(a), 0);
+	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows"), 0);
+	CHECK_EQ(sqlite3_close(a), SQLITE_OK);
+	CHECK_EQ(sqlite3_close(b), SQLITE_OK);
+}
+
 // ADFA-7872: a savepoint around one statement of the app's, to keep or undo it.
 static void test_undo(void) {
 	char path[512];
@@ -3193,6 +3332,7 @@ int main(int argc, char **argv) {
 		printf("# pauses and locks\n");
 		test_pauses_and_locks();
 		test_undo();
+		test_guest();
 		printf("# expert\n");
 		test_expert();
 		test_expert_upstream_fixes();

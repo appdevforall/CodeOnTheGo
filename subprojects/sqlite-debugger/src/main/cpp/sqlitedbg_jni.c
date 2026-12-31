@@ -1340,6 +1340,97 @@ done:
 }
 
 // Index suggestions: [candidates, then sql, indexes and plan for each statement] (sqlite3_expert_report).
+static void bridge_track_changes(JNIEnv *env, jclass cls, jlong sqlite, jboolean on) {
+	(void)cls;
+	int rc = sqlitedbg_track_changes((sqlite3 *)(intptr_t)sqlite, on);
+	if (rc != SQLITE_OK) throw_engine(env, rc, "cannot list the rows a transaction changes");
+}
+
+// Runs one statement of the user's on the app's connection sqlite, which this thread is using and which runs none: a query, or with
+// writes an INSERT, UPDATE, DELETE or REPLACE inside the app's transaction. Returns what bridge_execute does, with a third
+// count, of sqlitedbg_changes_left_out. The app's changes() and last_insert_rowid() stay. A write that fails changes nothing;
+// one that the time limit stops, among others, ends the app's transaction, so the caller must check. bridge_interrupt reaches
+// a query only.
+static jobjectArray bridge_run_as_guest(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jbyteArray sql_utf8, jobjectArray args,
+                                        jobjectArray names, jlong offset, jint max_rows, jint max_text, jint max_blob,
+                                        jint max_total, jlong deadline_ms, jboolean writes) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
+	sqlite3_stmt *st = NULL;
+	jobjectArray result = NULL;
+	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	active_call active = {db, &dl, NULL};
+	int rc, has_more, keep = 0;
+	if (writes) {
+		char *text = utf8_copy(env, sql_utf8);
+		if (!text) return NULL;
+		int dml = sqlitedbg_is_dml(text);
+		free(text);
+		if (!dml || !g_set_changes) {
+			throw_engine(env, SQLITE_ERROR, dml ? "the app's SQLite library is too old for this" : "only an INSERT, UPDATE, DELETE or REPLACE can run here");
+			return NULL;
+		}
+	}
+	sqlite3_int64 rowid = sqlite3_last_insert_rowid(db), changes = sqlite3_changes64(db);
+	if ((rc = sqlitedbg_begin_guest(db, writes)) != SQLITE_OK) {
+		throw_engine(env, rc, rc == SQLITE_MISUSE ? "no transaction is open" : sqlite3_errstr(rc));
+		return NULL;
+	}
+	if (!writes) active_add(&active);
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
+		goto done;
+	}
+	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
+	if (!sqlite3_stmt_readonly(st) == !writes) {
+		throw_engine(env, SQLITE_ERROR, writes ? "the statement does not write" : "the statement writes; only a query can run here");
+		goto done;
+	}
+	if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+		throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		goto done;
+	}
+	// requery sets its own only while a statement of the app's runs.
+	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
+	sqlite3_set_last_insert_rowid(db, INT64_MIN);
+	jobjectArray rows = read_rows(env, st, offset, max_rows, max_text, max_blob, max_total, &dl.cancelled, &rc, &has_more);
+	if (rows && !has_more && rc != SQLITE_DONE) {
+		const char *message = rc != SQLITE_INTERRUPT                                 ? sqlite3_errmsg(db)
+		                      : __atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED) ? CANCELLED_MESSAGE
+		                      : dl.hit                                               ? "the statement ran past its time limit"
+		                                                                             : sqlite3_errmsg(db);
+		throw_engine(env, rc, message);
+		goto done;
+	}
+	if (!rows) goto done;
+	jlong counts[3] = {writes ? (jlong)sqlite3_changes64(db) : 0, (jlong)sqlite3_last_insert_rowid(db),
+	                   (jlong)sqlitedbg_changes_left_out(db)};
+	jlongArray out = (*env)->NewLongArray(env, 3);
+	result = out ? (*env)->NewObjectArray(env, 5, g_object, NULL) : NULL;
+	if (!result) goto done;
+	(*env)->SetLongArrayRegion(env, out, 0, 3, counts);
+	for (int i = 0; i < 4; i++) {
+		jobject part = (*env)->GetObjectArrayElement(env, rows, i);
+		(*env)->SetObjectArrayElement(env, result, i, part);
+		(*env)->DeleteLocalRef(env, part);
+	}
+	(*env)->SetObjectArrayElement(env, result, 4, out);
+	keep = 1;
+
+done:
+	sqlite3_progress_handler(db, 0, NULL, NULL);
+	sqlite3_finalize(st);
+	if (!writes) active_remove(&active);
+	rc = sqlitedbg_end_guest(db, keep);
+	sqlite3_set_last_insert_rowid(db, rowid);
+	if (writes) g_set_changes(db, changes);
+	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) {
+		throw_engine(env, rc, sqlite3_errmsg(db));
+		return NULL;
+	}
+	return result;
+}
+
 static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle, jbyteArray sql_utf8, jint sample,
                                            jlong deadline_ms) {
 	(void)cls;
@@ -1564,6 +1655,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},
 	    {"waitedOutMs", "(J)J", (void *)bridge_waited_out_ms},
 	    {"changedRows", "(J[B)J", (void *)bridge_changed_rows},
+	    {"trackChanges", "(JZ)V", (void *)bridge_track_changes},
+	    {"runAsGuest", "(JLjava/lang/String;[B[Ljava/lang/Object;[[BJIIIIJZ)[Ljava/lang/Object;", (void *)bridge_run_as_guest},
 	    {"beginUndo", "(J[B)Z", (void *)bridge_begin_undo},
 	    {"endUndo", "(JZ)V", (void *)bridge_end_undo},
 	    {"running", "(J)Z", (void *)bridge_running},

@@ -230,28 +230,6 @@ class NativeDebugEngine : DebugEngine {
 			return rowsOf(result)
 		}
 
-		/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
-		private fun rowsOf(result: Array<Any?>): QueryResult {
-			@Suppress("UNCHECKED_CAST")
-			val columns = (result[0] as Array<String>).asList()
-
-			@Suppress("UNCHECKED_CAST")
-			val rows = (result[1] as List<Array<Any?>>).map { it.asList() }
-			val counts = result[2] as LongArray
-			val cut = HashSet<Long>()
-			for (i in 2 until counts.size) cut += counts[i]
-			@Suppress("UNCHECKED_CAST")
-			val declaredTypes = (result[3] as Array<String?>).asList()
-			return QueryResult(
-				columns,
-				rows,
-				truncatedCells = counts[0].toInt(),
-				hasMore = counts[1] != 0L,
-				truncatedCellIndexes = cut,
-				declaredTypes = declaredTypes,
-			)
-		}
-
 		override fun suggestIndexes(
 			sql: String,
 			sample: Int,
@@ -339,16 +317,6 @@ class NativeDebugEngine : DebugEngine {
 				if (h != 0L) calls.close(h)
 			}
 		}
-
-		private fun bindable(value: Any?): Any? =
-			when (value) {
-				null, is Long, is Double, is String, is ByteArray -> value
-				is Int -> value.toLong()
-				is Short -> value.toLong()
-				is Byte -> value.toLong()
-				is Float -> value.toDouble()
-				else -> throw IllegalArgumentException("cannot bind a ${value.javaClass.name}")
-			}
 	}
 
 	private companion object {
@@ -362,3 +330,35 @@ class NativeDebugEngine : DebugEngine {
 		var installed = false
 	}
 }
+
+/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
+internal fun rowsOf(result: Array<Any?>): QueryResult {
+	@Suppress("UNCHECKED_CAST")
+	val columns = (result[0] as Array<String>).asList()
+
+	@Suppress("UNCHECKED_CAST")
+	val rows = (result[1] as List<Array<Any?>>).map { it.asList() }
+	val counts = result[2] as LongArray
+	val cut = HashSet<Long>()
+	for (i in 2 until counts.size) cut += counts[i]
+	@Suppress("UNCHECKED_CAST")
+	val declaredTypes = (result[3] as Array<String?>).asList()
+	return QueryResult(
+		columns,
+		rows,
+		truncatedCells = counts[0].toInt(),
+		hasMore = counts[1] != 0L,
+		truncatedCellIndexes = cut,
+		declaredTypes = declaredTypes,
+	)
+}
+
+internal fun bindable(value: Any?): Any? =
+	when (value) {
+		null, is Long, is Double, is String, is ByteArray -> value
+		is Int -> value.toLong()
+		is Short -> value.toLong()
+		is Byte -> value.toLong()
+		is Float -> value.toDouble()
+		else -> throw IllegalArgumentException("cannot bind a ${value.javaClass.name}")
+	}

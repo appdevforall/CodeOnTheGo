@@ -41,6 +41,12 @@ interface AppLocks {
 	/** Ends that empty transaction for an app that has none left to end. */
 	fun endAbortedTransaction(sqlite3: Long)
 
+	/** With [on] starts a new list of the rows [sqlite3] changes, for [TransactionSql]'s table changed_rows; without, ends it. */
+	fun trackChanges(
+		sqlite3: Long,
+		on: Boolean,
+	)
+
 	/**
 	 * Lets [endUndo] undo [sql] alone, which [sqlite3] runs next. Outside a transaction it is not saved until then, and keeps its write
 	 * lock; [transaction] says that none is open. Returns false for a statement that is no write, or cannot be undone.
@@ -86,6 +92,11 @@ object NativeAppLocks : AppLocks {
 	override fun abortTransaction(sqlite3: Long) = NativeBridge.abortTransaction(sqlite3)
 
 	override fun endAbortedTransaction(sqlite3: Long) = NativeBridge.endAbortedTransaction(sqlite3)
+
+	override fun trackChanges(
+		sqlite3: Long,
+		on: Boolean,
+	) = NativeBridge.trackChanges(sqlite3, on)
 
 	override fun beginUndo(
 		sqlite3: Long,

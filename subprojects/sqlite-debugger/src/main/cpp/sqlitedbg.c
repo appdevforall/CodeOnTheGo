@@ -65,6 +65,13 @@ typedef struct stmt_slot {
 	uint32_t counters[COUNTERS];  // COUNTER_OPS at claim
 } stmt_slot;
 
+// A row that a transaction changed (sqlitedbg_track_changes).
+typedef struct row_change {
+	int64_t rowid;
+	int table;  // in conn_state.changed_tables
+	int op;     // SQLITE_INSERT, _UPDATE or _DELETE
+} row_change;
+
 typedef struct conn_state {
 	struct conn_state *prev, *next;
 	uint64_t id;
@@ -95,6 +102,15 @@ typedef struct conn_state {
 	int own_statement;  // the extension's, on the app's connection: not an event
 	// sqlitedbg_begin_undo's savepoint: none, one in the app's transaction, or one that began a transaction itself.
 	enum { UNDO_NONE, UNDO_NESTED, UNDO_ALONE } undo;
+	enum { GUEST_NONE, GUEST_READS, GUEST_WRITES } guest;  // sqlitedbg_begin_guest
+	int guest_in_transaction;     // when it began
+	int guest_ended_transaction;  // until sqlitedbg_abort_transaction
+	int tracks_changes, has_changes_table;
+	row_change *changes;
+	int change_count, change_capacity;
+	int64_t changes_left_out;
+	char **changed_tables;
+	int changed_table_count;
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -521,6 +537,16 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 	return 0;
 }
 
+static void free_changes(conn_state *cs) {
+	for (int i = 0; i < cs->changed_table_count; i++) free(cs->changed_tables[i]);
+	free(cs->changed_tables);
+	free(cs->changes);
+	cs->changed_tables = NULL;
+	cs->changes = NULL;
+	cs->changed_table_count = cs->change_count = cs->change_capacity = 0;
+	cs->changes_left_out = 0;
+}
+
 // SQLite calls this when it really frees the connection (or if registering the function failed).
 static void conn_destroy(void *p) {
 	conn_state *cs = (conn_state *)p;
@@ -530,6 +556,7 @@ static void conn_destroy(void *p) {
 	if (cs->next) cs->next->prev = cs->prev;
 	else g_last = cs->prev;
 	pthread_mutex_unlock(&g_lock);
+	free_changes(cs);
 	free(cs->path);
 	free(cs);
 }
@@ -715,10 +742,15 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 	__atomic_store_n(&g_max_rows, max_rows_per_statement, __ATOMIC_RELAXED);
 }
 
-// On an app connection. It lets everything through, except while sqlitedbg_table_access prepares.
+static int server_authorizer(void *writable, int action, const char *a1, const char *a2, const char *db, const char *trigger);
+
+// The user data of a writable server connection's authorizer; a read-only one gets NULL.
+static const int k_writable = 1;
+
+// On an app connection. It lets everything through, except while sqlitedbg_table_access prepares or a guest runs.
 static int access_authorizer(void *p, int action, const char *a1, const char *a2, const char *db, const char *within) {
-	(void)db;
 	conn_state *cs = (conn_state *)p;
+	if (cs->guest) return server_authorizer(cs->guest == GUEST_WRITES ? (void *)&k_writable : NULL, action, a1, a2, db, within);
 	if (!cs->access_fn) return SQLITE_OK;
 	int verb;
 	const char *table = a1, *column = NULL;
@@ -776,14 +808,18 @@ static conn_state *find_connection(sqlite3 *db) {
 	return cs;
 }
 
+static int need_authorizer(conn_state *cs) {
+	if (cs->has_authorizer) return SQLITE_OK;
+	int rc = sqlite3_set_authorizer(cs->db, access_authorizer, cs);
+	cs->has_authorizer = rc == SQLITE_OK;
+	return rc;
+}
+
 int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context) {
 	conn_state *cs = find_connection(db);
 	if (!cs) return SQLITE_NOTFOUND;
-	if (!cs->has_authorizer) {
-		int rc = sqlite3_set_authorizer(db, access_authorizer, cs);
-		if (rc != SQLITE_OK) return rc;
-		cs->has_authorizer = 1;
-	}
+	int allowed = need_authorizer(cs);
+	if (allowed != SQLITE_OK) return allowed;
 	cs->access_fn = fn;
 	cs->access_context = context;
 	cs->access_drops = 0;
@@ -810,7 +846,7 @@ static int wait_out_pauses(void *p, int count) {
 	static const int naps_ms[] = {1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100};
 	conn_state *cs = (conn_state *)p;
 	int nap, in_pause = 0;
-	if (__atomic_load_n(&g_pauses_with_locks, __ATOMIC_RELAXED) > 0) {
+	if (!cs->guest && __atomic_load_n(&g_pauses_with_locks, __ATOMIC_RELAXED) > 0) {
 		cs->busy_naps = cs->busy_slept_ms = 0;
 		nap = 20;
 		in_pause = 1;
@@ -900,7 +936,9 @@ int sqlitedbg_abort_transaction(sqlite3 *db) {
 	// The app has none to end then.
 	if (cs->undo == UNDO_ALONE) return sqlitedbg_end_undo(db, 1, NULL, 0);
 	cs->undo = UNDO_NONE;
-	int rc = sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+	// An edit of the user's can have ended it already (sqlitedbg_end_guest).
+	int rc = cs->guest_ended_transaction ? SQLITE_OK : sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+	cs->guest_ended_transaction = 0;
 	return rc == SQLITE_OK ? exec_own(cs, "BEGIN") : rc;
 }
 
@@ -959,8 +997,202 @@ int sqlitedbg_end_aborted_transaction(sqlite3 *db) {
 	return cs ? exec_own(cs, "ROLLBACK") : SQLITE_NOTFOUND;
 }
 
-// The user data of a writable server connection's authorizer; a read-only one gets NULL.
-static const int k_writable = 1;
+// The rows a transaction changed
+
+// The index of table in cs->changed_tables, or -1 if there is no memory for it.
+static int changed_table(conn_state *cs, const char *table) {
+	// Most often that of the change before.
+	for (int i = cs->changed_table_count - 1; i >= 0; i--)
+		if (strcmp(cs->changed_tables[i], table) == 0) return i;
+	char **tables = realloc(cs->changed_tables, (size_t)(cs->changed_table_count + 1) * sizeof *tables);
+	if (!tables) return -1;
+	cs->changed_tables = tables;
+	if (!(tables[cs->changed_table_count] = strdup(table))) return -1;
+	return cs->changed_table_count++;
+}
+
+static void add_change(void *p, int op, const char *db, const char *table, sqlite3_int64 rowid) {
+	(void)db;
+	conn_state *cs = (conn_state *)p;
+	if (cs->change_count == cs->change_capacity && cs->change_count < SQLITEDBG_MAX_CHANGES) {
+		int capacity = cs->change_capacity ? cs->change_capacity * 4 : 256;
+		if (capacity > SQLITEDBG_MAX_CHANGES) capacity = SQLITEDBG_MAX_CHANGES;
+		row_change *changes = realloc(cs->changes, (size_t)capacity * sizeof *changes);
+		if (changes) {
+			cs->changes = changes;
+			cs->change_capacity = capacity;
+		}
+	}
+	int i = cs->change_count < cs->change_capacity ? changed_table(cs, table) : -1;
+	if (i < 0) cs->changes_left_out++;
+	else cs->changes[cs->change_count++] = (row_change){rowid, i, op};
+}
+
+// The table changed_rows: eponymous, so that nothing is written to the app's schema, and an app's own table of that name comes first.
+typedef struct changes_vtab {
+	sqlite3_vtab base;
+	conn_state *cs;
+} changes_vtab;
+
+typedef struct changes_cursor {
+	sqlite3_vtab_cursor base;
+	int at, end;
+} changes_cursor;
+
+static int changes_connect(sqlite3 *db, void *aux, int argc, const char *const *argv, sqlite3_vtab **out, char **err) {
+	(void)argc;
+	(void)argv;
+	conn_state *cs = (conn_state *)aux;
+	if (!cs->guest) {
+		*err = sqlite3_mprintf("no such table: changed_rows");
+		return SQLITE_ERROR;
+	}
+	int rc = sqlite3_declare_vtab(db, "CREATE TABLE x(table_name TEXT, row_id INTEGER, change TEXT)");
+	if (rc != SQLITE_OK) return rc;
+	changes_vtab *tab = sqlite3_malloc(sizeof *tab);
+	if (!tab) return SQLITE_NOMEM;
+	memset(tab, 0, sizeof *tab);
+	tab->cs = cs;
+	*out = &tab->base;
+	return SQLITE_OK;
+}
+
+static int changes_disconnect(sqlite3_vtab *tab) {
+	sqlite3_free(tab);
+	return SQLITE_OK;
+}
+
+static int changes_best_index(sqlite3_vtab *tab, sqlite3_index_info *info) {
+	int n = ((changes_vtab *)tab)->cs->change_count;
+	info->estimatedRows = n;
+	info->estimatedCost = n + 1;
+	return SQLITE_OK;
+}
+
+static int changes_open(sqlite3_vtab *tab, sqlite3_vtab_cursor **out) {
+	(void)tab;
+	changes_cursor *cursor = sqlite3_malloc(sizeof *cursor);
+	if (!cursor) return SQLITE_NOMEM;
+	memset(cursor, 0, sizeof *cursor);
+	*out = &cursor->base;
+	return SQLITE_OK;
+}
+
+static int changes_close(sqlite3_vtab_cursor *cursor) {
+	sqlite3_free(cursor);
+	return SQLITE_OK;
+}
+
+static int changes_filter(sqlite3_vtab_cursor *base, int plan, const char *name, int argc, sqlite3_value **argv) {
+	(void)plan;
+	(void)name;
+	(void)argc;
+	(void)argv;
+	conn_state *cs = ((changes_vtab *)base->pVtab)->cs;
+	if (!cs->guest || !cs->tracks_changes) {
+		sqlite3_free(base->pVtab->zErrMsg);
+		base->pVtab->zErrMsg = sqlite3_mprintf(
+		    "changed_rows is known only in a transaction that began while a breakpoint with at_commit was on, until it ends");
+		return SQLITE_ERROR;
+	}
+	changes_cursor *cursor = (changes_cursor *)base;
+	cursor->at = 0;
+	// Without what an edit that reads the table changes itself
+	cursor->end = cs->change_count;
+	return SQLITE_OK;
+}
+
+static int changes_next(sqlite3_vtab_cursor *cursor) {
+	((changes_cursor *)cursor)->at++;
+	return SQLITE_OK;
+}
+
+static int changes_eof(sqlite3_vtab_cursor *base) {
+	changes_cursor *cursor = (changes_cursor *)base;
+	return cursor->at >= cursor->end;
+}
+
+static int changes_column(sqlite3_vtab_cursor *base, sqlite3_context *ctx, int column) {
+	conn_state *cs = ((changes_vtab *)base->pVtab)->cs;
+	const row_change *change = &cs->changes[((changes_cursor *)base)->at];
+	if (column == 0) sqlite3_result_text(ctx, cs->changed_tables[change->table], -1, SQLITE_TRANSIENT);
+	else if (column == 1) sqlite3_result_int64(ctx, change->rowid);
+	else {
+		const char *name = change->op == SQLITE_INSERT ? "insert" : change->op == SQLITE_UPDATE ? "update" : "delete";
+		sqlite3_result_text(ctx, name, -1, SQLITE_STATIC);
+	}
+	return SQLITE_OK;
+}
+
+static int changes_rowid(sqlite3_vtab_cursor *cursor, sqlite3_int64 *rowid) {
+	*rowid = ((changes_cursor *)cursor)->at + 1;
+	return SQLITE_OK;
+}
+
+static const sqlite3_module k_changes_module = {
+    .xConnect = changes_connect,
+    .xBestIndex = changes_best_index,
+    .xDisconnect = changes_disconnect,
+    .xOpen = changes_open,
+    .xClose = changes_close,
+    .xFilter = changes_filter,
+    .xNext = changes_next,
+    .xEof = changes_eof,
+    .xColumn = changes_column,
+    .xRowid = changes_rowid,
+};
+
+int sqlitedbg_track_changes(sqlite3 *db, int on) {
+	conn_state *cs = find_connection(db);
+	if (!cs) return SQLITE_NOTFOUND;
+	free_changes(cs);
+	if (!on == !cs->tracks_changes) return SQLITE_OK;
+	cs->tracks_changes = on;
+	sqlite3_update_hook(db, on ? add_change : NULL, on ? cs : NULL);
+	return SQLITE_OK;
+}
+
+int64_t sqlitedbg_changes_left_out(sqlite3 *db) {
+	conn_state *cs = find_connection(db);
+	return cs ? cs->changes_left_out : 0;
+}
+
+int sqlitedbg_is_dml(const char *sql) {
+	int with;
+	return is_dml_sql(sql, &with);
+}
+
+int sqlitedbg_begin_guest(sqlite3 *db, int writes) {
+	conn_state *cs = find_connection(db);
+	if (!cs) return SQLITE_NOTFOUND;
+	int rc = need_authorizer(cs);
+	if (rc == SQLITE_OK && !cs->has_changes_table) {
+		rc = sqlite3_create_module_v2(db, "changed_rows", &k_changes_module, cs, NULL);
+		cs->has_changes_table = rc == SQLITE_OK;
+	}
+	if (rc != SQLITE_OK) return rc;
+	if (writes) {
+		if (sqlite3_get_autocommit(db) || cs->undo == UNDO_ALONE) return SQLITE_MISUSE;
+		if ((rc = exec_own(cs, "SAVEPOINT sqlitedbg_guest")) != SQLITE_OK) return rc;
+	}
+	cs->guest_in_transaction = !sqlite3_get_autocommit(db) && cs->undo != UNDO_ALONE;
+	cs->guest = writes ? GUEST_WRITES : GUEST_READS;
+	cs->own_statement = 1;
+	return SQLITE_OK;
+}
+
+int sqlitedbg_end_guest(sqlite3 *db, int keep) {
+	conn_state *cs = find_connection(db);
+	if (!cs || !cs->guest) return SQLITE_OK;
+	int wrote = cs->guest == GUEST_WRITES;
+	cs->guest = GUEST_NONE;
+	cs->own_statement = 0;
+	// A query can end it too, when making room in the cache finds the disk full. The savepoint is gone then.
+	int autocommit = sqlite3_get_autocommit(db);
+	if (cs->guest_in_transaction && autocommit) cs->guest_ended_transaction = 1;
+	if (!wrote || autocommit) return SQLITE_OK;
+	return exec_own(cs, keep ? "RELEASE sqlitedbg_guest" : "ROLLBACK TO sqlitedbg_guest; RELEASE sqlitedbg_guest");
+}
 
 // PRAGMAs that read and take a table, an index or a check limit as their argument, the ones a client
 // needs to read a schema.

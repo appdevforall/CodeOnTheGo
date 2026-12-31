@@ -14,6 +14,7 @@ import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
+import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ResultKind
 import org.appdevforall.sqlitedebugger.engine.StatementArray
@@ -28,6 +29,8 @@ import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.engine.TableVerb
+import org.appdevforall.sqlitedebugger.engine.TransactionResult
+import org.appdevforall.sqlitedebugger.engine.TransactionSql
 import org.appdevforall.sqlitedebugger.engine.TransactionState
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,6 +78,7 @@ class BreakpointToolsTest {
 	private var transaction = TransactionState()
 	private var undoable = false
 	private val ended = CopyOnWriteArrayList<Boolean>()
+	private val tracked = CopyOnWriteArrayList<Boolean>()
 	private val locks =
 		object : AppLocks {
 			override fun transaction(sqlite3: Long) = transaction
@@ -96,6 +100,13 @@ class BreakpointToolsTest {
 
 			override fun running(sqlite3: Long) = false
 
+			override fun trackChanges(
+				sqlite3: Long,
+				on: Boolean,
+			) {
+				tracked += on
+			}
+
 			override fun beginUndo(
 				sqlite3: Long,
 				sql: String,
@@ -108,12 +119,36 @@ class BreakpointToolsTest {
 				ended += undo
 			}
 		}
+	private val sqlRun = CopyOnWriteArrayList<List<Any?>>()
+	private var sqlEffect: () -> Unit = {}
+	private val transactionSql =
+		object : TransactionSql {
+			override fun run(
+				sqlite3: Long,
+				sql: String,
+				args: List<Any?>,
+				argNames: List<String>?,
+				offset: Long,
+				limits: QueryLimits,
+				deadlineMillis: Long,
+				writes: Boolean,
+			): TransactionResult {
+				sqlRun += listOf(sql, args, argNames, offset, limits.maxRows, writes)
+				sqlEffect()
+				if (writes) return TransactionResult(QueryResult(emptyList(), emptyList(), 0, false), 2, null, 4)
+				return TransactionResult(QueryResult(listOf("a"), listOf(listOf(1L)), 0, true), 2, null, 4)
+			}
+
+			override fun interrupt(sqlite3: Long) = true
+		}
 	private val breakpoints =
 		StatementBreakpoints(hook, { _, _ ->
 			accesses
 		}, { _, _, _ -> columns }, { _, _ -> explanation }, { _, _ -> changedRows }, onMainThread = {
 			true
-		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks, statementArray = { array })
+		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks, statementArray = {
+			array
+		}, transactionSql = transactionSql)
 	private var columns = emptyList<ParameterColumn?>()
 	private var array: StatementArray? = null
 
@@ -352,6 +387,71 @@ class BreakpointToolsTest {
 		assertThat(error("set_breakpoint", "min_rows" to -1)).contains("min_rows must be between 0")
 		assertThat(error("set_breakpoint", "max_rows" to 1, "only_if_failed" to true)).contains("only_if_failed cannot go")
 		assertThat(error("set_breakpoint")).contains("max_rows")
+	}
+
+	@Test
+	fun atCommitGoesOnlyWithConditionsOnAStatement() {
+		val set = call("set_breakpoint", "sql_pattern" to "insert", "at_commit" to true)
+		assertThat(set.getBoolean("at_commit")).isTrue()
+		assertThat(breakpoints.list().single().atCommit).isTrue()
+		for (other in listOf("slower_than_ms" to 5, "only_if_failed" to true, "min_rows" to 1)) {
+			assertThat(error("set_breakpoint", "at_commit" to true, other)).contains("at_commit cannot go with")
+		}
+		assertThat(error("set_breakpoint", "sql_pattern" to "x", "at_commit" to true, "if_write_locked" to "record"))
+			.contains("must be pause")
+		assertThat(error("set_breakpoint", "at_commit" to true)).contains("sql_pattern .* matches everything")
+	}
+
+	@Test
+	fun aPausedTransactionCanBeQueriedAndEdited() {
+		call("set_breakpoint", "sql_pattern" to "commit")
+		transaction = TransactionState(open = true, locks = true, writes = true)
+		val app = pauseApp("COMMIT;")
+		val id = paused().getJSONObject(0).getLong("id")
+
+		val rows = call("query_transaction", "id" to id, "offset" to 3, "max_rows" to 5)
+		assertThat(rows.getJSONArray("rows").toString()).isEqualTo("[[1]]")
+		assertThat(rows.getLong("next_offset")).isEqualTo(4)
+		assertThat(rows.getLong("changed_rows_left_out")).isEqualTo(4)
+		val edit = call("edit_transaction", "id" to id, "sql" to "DELETE FROM t WHERE a = :a", "args" to JSONObject().put("a", "x"))
+		assertThat(edit.getLong("changes")).isEqualTo(2)
+		assertThat(edit.isNull("last_insert_rowid")).isTrue()
+		assertThat(edit.has("rows")).isFalse()
+		assertThat(sqlRun)
+			.containsExactly(
+				listOf("SELECT * FROM changed_rows", emptyList<Any?>(), null, 3L, 5, false),
+				listOf("DELETE FROM t WHERE a = :a", listOf("x"), listOf("a"), 0L, DatabaseTools.DEFAULT_MAX_ROWS, true),
+			).inOrder()
+
+		assertThat(error("edit_transaction", "id" to id)).contains("sql is required")
+		sqlEffect = { throw DebugEngineException(1, "no such table: y") }
+		assertThat(error("query_transaction", "id" to id, "sql" to "SELECT * FROM y")).isEqualTo("no such table: y")
+		sqlEffect = {
+			transaction = TransactionState()
+			throw DebugEngineException(13, "disk full")
+		}
+		val lost = assertThrows(McpToolError::class.java) { call("edit_transaction", "id" to id, "sql" to "DELETE FROM t") }
+		assertThat(lost.message)
+			.isEqualTo("disk full. SQLite rolled the app's whole transaction back. Statement $id fails when it is resumed.")
+		assertThat(lost.details!!.getBoolean("transaction_lost")).isTrue()
+
+		callback = null
+		breakpoints.resumeAll()
+		app.join(10_000)
+		assertThat(error("query_transaction", "id" to id)).contains("is not paused")
+		assertThat(error("edit_transaction", "id" to id, "sql" to "x")).contains("is not paused")
+	}
+
+	@Test
+	fun withoutATransactionSqlCanOnlyRead() {
+		call("set_breakpoint", "sql_pattern" to "select")
+		pauseApp("SELECT 1")
+		val id = paused().getJSONObject(0).getLong("id")
+
+		assertThat(error("edit_transaction", "id" to id, "sql" to "DELETE FROM t")).contains("not in a transaction")
+		call("query_transaction", "id" to id)
+
+		assertThat(sqlRun).hasSize(1)
 	}
 
 	@Test
@@ -785,9 +885,19 @@ class BreakpointToolsTest {
 
 	@Test
 	fun onlyListingAndExplainingAreReadOnlyAndFailingAbortingAndEditingAreDestructive() {
-		val destructive = listOf("fail_statement", "abort_transaction", "edit_statement_array", "set_statement_args", "undo_statement")
+		val destructive =
+			listOf(
+				"fail_statement",
+				"abort_transaction",
+				"edit_statement_array",
+				"edit_transaction",
+				"set_statement_args",
+				"undo_statement",
+			)
 		for (tool in tools.values) {
-			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement", "query_statement_array"))
+			assertThat(
+				tool.readOnly,
+			).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement", "query_statement_array", "query_transaction"))
 			assertThat(
 				tool.destructive,
 			).isEqualTo(tool.name in destructive)

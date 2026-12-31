@@ -38,6 +38,7 @@ class BreakpointFileTest {
 			b.slowerThanMs,
 			b.onlyIfFailed,
 			b.rows,
+			b.atCommit,
 			b.enabled,
 			b.offReason,
 			b.restored,
@@ -61,6 +62,7 @@ class BreakpointFileTest {
 				Breakpoint(9, null, null, null, false, onlyIfFailed = true),
 				Breakpoint(10, null, null, null, false, rows = 0L..0L),
 				Breakpoint(11, null, null, null, false, rows = 1_000..Long.MAX_VALUE),
+				Breakpoint(12, regex("a"), null, null, false, atCommit = true),
 			)
 		file.save(all)
 

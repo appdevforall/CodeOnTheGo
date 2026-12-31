@@ -148,6 +148,36 @@ internal object NativeBridge {
 		sqlUtf8: ByteArray,
 	): Long
 
+	/** [AppLocks.trackChanges]. Call it as [tableAccess]. */
+	@JvmStatic
+	external fun trackChanges(
+		sqlite3: Long,
+		on: Boolean,
+	)
+
+	/**
+	 * Runs one statement of the user's on the app's connection: a query, or with [writes] an INSERT, UPDATE, DELETE or REPLACE
+	 * inside the open transaction. Returns what [execute] does, with the changes that the table changed_rows lacks as a third count.
+	 * [sqlUtf8] is [sql] again. Call it as [tableAccess], with no statement running. [interrupt] reaches a query.
+	 *
+	 * @throws DebugEngineException also if SQLite then rolled the transaction back, which [transaction] tells.
+	 */
+	@JvmStatic
+	external fun runAsGuest(
+		sqlite3: Long,
+		sql: String,
+		sqlUtf8: ByteArray,
+		args: Array<Any?>,
+		names: Array<ByteArray>?,
+		offset: Long,
+		maxRows: Int,
+		maxTextBytes: Int,
+		maxBlobBytes: Int,
+		maxTotalBytes: Int,
+		deadlineMillis: Long,
+		writes: Boolean,
+	): Array<Any?>
+
 	/** Whether it opened a savepoint for [sqlUtf8] (`sqlitedbg_begin_undo`): [AppLocks.beginUndo]. Call it as [tableAccess]. */
 	@JvmStatic
 	external fun beginUndo(

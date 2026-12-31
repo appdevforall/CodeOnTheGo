@@ -41,6 +41,9 @@ public final class NativeBridge {
 
 	public static native void readEvents(long after, byte[] buf, long[] out);
 
+	public static native Object[] runAsGuest(long sqlite3, String sql, byte[] sqlUtf8, Object[] args, byte[][] names, long offset,
+			int maxRows, int maxTextBytes, int maxBlobBytes, int maxTotalBytes, long deadlineMillis, boolean writes) throws DebugEngineException;
+
 	public static native boolean running(long sqlite3);
 
 	public static native void setClientConnected(boolean connected);
@@ -50,6 +53,8 @@ public final class NativeBridge {
 	public static native String[] suggestIndexes(long handle, byte[] sqlUtf8, int sample, long deadlineMillis) throws DebugEngineException;
 
 	public static native Object[] tableAccess(long sqlite3, String sql) throws DebugEngineException;
+
+	public static native void trackChanges(long sqlite3, boolean on) throws DebugEngineException;
 
 	public static native int transaction(long sqlite3);
 

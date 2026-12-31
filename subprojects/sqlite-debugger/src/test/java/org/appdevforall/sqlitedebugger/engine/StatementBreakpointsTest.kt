@@ -9,6 +9,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -89,8 +91,17 @@ class StatementBreakpointsTest {
 		override fun running(sqlite3: Long) = running
 
 		@Volatile var undoable = true
+		val tracked = CopyOnWriteArrayList<Boolean>()
 
 		@Volatile var saveError: DebugEngineException? = null
+
+		override fun trackChanges(
+			sqlite3: Long,
+			on: Boolean,
+		) {
+			if (broken) throw UnsatisfiedLinkError()
+			tracked += on
+		}
 
 		override fun beginUndo(
 			sqlite3: Long,
@@ -109,13 +120,44 @@ class StatementBreakpointsTest {
 		}
 	}
 
+	private class FakeTransactionSql : TransactionSql {
+		/** Runs on the paused thread. */
+		@Volatile var block: () -> Unit = {}
+		val calls = CopyOnWriteArrayList<String>()
+		val interrupted = CopyOnWriteArrayList<Long>()
+
+		override fun run(
+			sqlite3: Long,
+			sql: String,
+			args: List<Any?>,
+			argNames: List<String>?,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+			writes: Boolean,
+		): TransactionResult {
+			check(sqlite3 == SQLITE3)
+			calls += "${Thread.currentThread().name}: $sql $args $offset $writes"
+			block()
+			return TransactionResult(QueryResult(listOf("a"), listOf(listOf(1L)), 0, false), 2, 3, 4)
+		}
+
+		/** The first call comes too early. */
+		override fun interrupt(sqlite3: Long): Boolean {
+			interrupted += sqlite3
+			return interrupted.size > 1
+		}
+	}
+
 	private companion object {
+		val LIMITS = QueryLimits(10, 10, 10, 10)
 		const val SQLITE3 = 42L
 		val WRITING = TransactionState(open = true, locks = true, writes = true)
 		val PLAN = listOf(PlanStep(2, 0, "SCAN foo"))
 	}
 
 	private val locks = FakeLocks()
+	private val transactionSql = FakeTransactionSql()
 	private val hook = FakeHook()
 	private val asked = CopyOnWriteArrayList<String>()
 	private val copy = "INSERT INTO bar SELECT a FROM foo_1"
@@ -177,6 +219,7 @@ class StatementBreakpointsTest {
 			},
 			clientWaitMs = 200,
 			locks = locks,
+			transactionSql = transactionSql,
 		)
 	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
 	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
@@ -228,6 +271,269 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.paused()).isEmpty()
 		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	private fun runSql(
+		id: Long,
+		writes: Boolean = false,
+		deadlineMs: Long = 10_000,
+		onCancel: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
+	) = breakpoints.runSql(id, "x", listOf(5L), null, 6, LIMITS, System.currentTimeMillis() + deadlineMs, writes, onCancel)
+
+	/** What an app does that stores rows in its own loop. */
+	private fun store(
+		vararg statements: String,
+		end: String = "COMMIT;",
+	) {
+		hook.run("BEGIN EXCLUSIVE;")
+		locks.state = WRITING
+		statements.forEach { hook.run(it) }
+		hook.run(end)
+		locks.state = TransactionState()
+	}
+
+	@Test
+	fun aBreakpointAtCommitStopsOnceAtTheEndOfATransactionThatMetIt() {
+		val breakpoint = breakpoints.add(table = TableCondition(regex("bar"), setOf(TableVerb.INSERT)), atCommit = true)
+		val app = onAppThread { store(copy, copy, "SELECT 1") }
+
+		val paused = awaitPaused().single()
+		assertThat(paused.sql).isEqualTo("COMMIT;")
+		assertThat(paused.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(paused.access).isEqualTo(TableAccess(TableVerb.INSERT, "bar", null, null))
+		assertThat(asked).containsExactly(copy)
+		assertThat(locks.tracked).containsExactly(true)
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+
+		// none in it met it, it was rolled back, or there was none
+		val others =
+			onAppThread {
+				store("SELECT 1")
+				store(copy, end = "ROLLBACK;")
+				store()
+				hook.run(copy)
+				hook.run("COMMIT;")
+			}
+		assertThat(others.finishes()).isTrue()
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(locks.tracked).containsExactly(true, true, true, true, false).inOrder()
+	}
+
+	@Test
+	fun aBreakpointAtCommitNeedsATransactionThatBeganWithIt() {
+		locks.state = WRITING
+		breakpoints.add(regex("insert"), atCommit = true)
+
+		val app =
+			onAppThread {
+				hook.run(copy)
+				hook.run("COMMIT;")
+			}
+
+		assertThat(app.finishes()).isTrue()
+		// the list of an earlier time with a breakpoint could still be there
+		assertThat(locks.tracked).containsExactly(false)
+	}
+
+	@Test
+	fun aBreakpointAtCommitThatWasRemovedOrIsOffDoesNotStop() {
+		val gone = breakpoints.add(regex("insert"), atCommit = true)
+		breakpoints.add(regex("nothing"))
+		hook.running = { breakpoints.remove(gone.id) }
+
+		val app = onAppThread { store(copy) }
+
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aBreakpointAtCommitWorksBesideOneThatStopsEachStatement() {
+		val each = breakpoints.add(regex("insert"))
+		val end = breakpoints.add(regex("insert"), atCommit = true)
+		val app = onAppThread { store(copy) }
+
+		val first = awaitPaused().single()
+		assertThat(first.breakpointId).isEqualTo(each.id)
+		breakpoints.resume(first.id)
+		val second = awaitPaused().single()
+		assertThat(second.breakpointId).isEqualTo(end.id)
+		breakpoints.resume(second.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun theUsersSqlRunsOnThePausedThreadAsOftenAsAsked() {
+		breakpoints.add(regex("select"))
+		// an SQL function of the app's
+		transactionSql.block = { hook.run("SELECT 1") }
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+
+		val result = runSql(id)!!
+		runSql(id, writes = true)
+
+		assertThat(result.changes).isEqualTo(2)
+		assertThat(transactionSql.calls).containsExactly("app: x [5] 6 false", "app: x [5] 6 true").inOrder()
+		assertThat(app.isAlive).isTrue()
+		breakpoints.resume(id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(runSql(id)).isNull()
+	}
+
+	@Test
+	fun anErrorOfTheUsersSqlDoesNotReachTheApp() {
+		breakpoints.add(regex("select"))
+		transactionSql.block = { throw DebugEngineException(1, "no such table: y") }
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+
+		assertThat(assertThrows(DebugEngineException::class.java) { runSql(id) }).hasMessageThat().contains("no such table: y")
+		locks.running = true
+		assertThat(assertThrows(DebugEngineException::class.java) { runSql(id) }).hasMessageThat().contains("another statement is running")
+
+		breakpoints.resume(id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(hook.ranWith).isNotNull()
+		assertThat(transactionSql.calls).hasSize(1)
+	}
+
+	@Test
+	fun aStatementResumedWhileTheUsersSqlRunsGoesOnAfterIt() {
+		breakpoints.add(regex("select"))
+		val go = CountDownLatch(1)
+		transactionSql.block = { go.await() }
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+		var result: TransactionResult? = null
+		val first = thread { result = runSql(id) }
+		while (transactionSql.calls.isEmpty()) Thread.sleep(2)
+
+		assertThat(breakpoints.resume(id)).isTrue()
+		app.join(50)
+		assertThat(app.isAlive).isTrue()
+		go.countDown()
+
+		assertThat(first.finishes()).isTrue()
+		assertThat(result).isNotNull()
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aCancelStopsAQueryButNotAWrite() {
+		breakpoints.add(regex("select"))
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+		val cancel = SynchronousQueue<() -> Unit>()
+		val register = { action: () -> Unit ->
+			cancel.put(action)
+			AutoCloseable {}
+		}
+		transactionSql.block = { cancel.take()() }
+
+		runSql(id, writes = true, onCancel = register)
+		assertThat(transactionSql.interrupted).isEmpty()
+		runSql(id, onCancel = register)
+		assertThat(transactionSql.interrupted).containsExactly(SQLITE3, SQLITE3)
+
+		breakpoints.resume(id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun theUsersSqlThatHasNotStartedWhenThePauseEndsDoesNotRun() {
+		breakpoints.add(regex("select"), autoResumeMs = 100)
+		transactionSql.block = { Thread.sleep(300) }
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+		val first = thread { runSql(id) }
+		while (transactionSql.calls.isEmpty()) Thread.sleep(2)
+
+		assertThat(breakpoints.resume(id)).isTrue()
+
+		assertThat(runSql(id)).isNull()
+		assertThat(first.finishes()).isTrue()
+		assertThat(app.finishes()).isTrue()
+		assertThat(transactionSql.calls).hasSize(1)
+	}
+
+	@Test
+	fun aTransactionThatTheUsersSqlEndsFailsInTheApp() {
+		// a query can end it too
+		breakpoints.add(regex("insert"), atCommit = true)
+		transactionSql.block = {
+			locks.state = TransactionState()
+			throw DebugEngineException(13, "disk full")
+		}
+		var thrown: Throwable? = null
+		val app = onAppThread { thrown = runCatching { store(copy) }.exceptionOrNull() }
+		val id = awaitPaused().single().id
+
+		val e = assertThrows(StatementBreakpoints.TransactionLostException::class.java) { runSql(id) }
+		assertThat(e).hasMessageThat().contains("disk full")
+		assertThat(
+			breakpoints
+				.paused()
+				.single()
+				.transaction.open,
+		).isFalse()
+		assertThrows(StatementBreakpoints.TransactionLostException::class.java) { runSql(id, writes = true) }
+		assertThat(transactionSql.calls).hasSize(1)
+
+		breakpoints.resume(id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isInstanceOf(SQLiteAbortException::class.java)
+		assertThat(locks.calls).contains("abort")
+	}
+
+	@Test
+	fun aStatementThatTheUsersQueryUndoesFailsInTheApp() {
+		breakpoints.add(regex("insert"), rows = 0L..5L)
+		changed = { 1 }
+		hook.running = { locks.state = TransactionState(locks = true, writes = true) }
+		transactionSql.block = {
+			locks.state = TransactionState()
+			throw DebugEngineException(13, "disk full")
+		}
+		var thrown: Throwable? = null
+		val app = onAppThread { thrown = runCatching { hook.run(copy) }.exceptionOrNull() }
+		val id = awaitPaused().single().id
+
+		assertThrows(StatementBreakpoints.TransactionLostException::class.java) { runSql(id) }
+		assertThat(breakpoints.paused().single().canUndo).isFalse()
+		breakpoints.resume(id)
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isInstanceOf(SQLiteAbortException::class.java)
+		// no transaction for the app to end
+		assertThat(locks.calls).doesNotContain("abort")
+	}
+
+	@Test
+	fun otherBreakpointsDoNotTouchTheAppsUpdateHook() {
+		breakpoints.add(regex("nothing"))
+
+		val app = onAppThread { store(copy) }
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(locks.tracked).doesNotContain(true)
+	}
+
+	@Test
+	fun aLockThatTheUsersSqlTakesMakesOthersWait() {
+		breakpoints.add(regex("select"))
+		locks.state = TransactionState(open = true)
+		transactionSql.block = { locks.state = WRITING }
+		val app = onAppThread { hook.run("SELECT 1") }
+		val id = awaitPaused().single().id
+		assertThat(locks.calls).doesNotContain("pause true")
+
+		runSql(id, writes = true)
+		assertThat(breakpoints.paused().single().transaction).isEqualTo(WRITING)
+		breakpoints.resume(id)
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(locks.calls.filter { it.startsWith("pause") }).containsExactly("pause true", "pause false").inOrder()
 	}
 
 	@Test

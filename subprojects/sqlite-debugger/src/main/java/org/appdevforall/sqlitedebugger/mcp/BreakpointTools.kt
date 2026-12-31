@@ -5,6 +5,7 @@ import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.EarlyPragmas
+import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
@@ -18,14 +19,15 @@ import org.appdevforall.sqlitedebugger.engine.StatementOutcome
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
+import org.appdevforall.sqlitedebugger.engine.TransactionResult
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The tools for breakpoints on SQL statements (ADFA-7872). None runs SQL on the app's databases or takes [DatabaseTools]'s
- * lock: a query can be waiting there for a lock that only a paused statement can release.
+ * The tools for breakpoints on SQL statements (ADFA-7872). None takes [DatabaseTools]'s lock: a query can be waiting there for
+ * a lock that only a paused statement can release. Those that run SQL on the app's databases do it on a paused statement's connection.
  */
 class BreakpointTools(
 	private val breakpoints: StatementBreakpoints,
@@ -72,7 +74,7 @@ class BreakpointTools(
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
 					"table_verbs, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the statement runs, or " +
-					"after it with any of the last four, until " +
+					"after it with any of the last four, or at its transaction's COMMIT with at_commit, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -168,6 +170,21 @@ class BreakpointTools(
 									"integer",
 									"The same for at most this many rows: 0 finds a query without a result and an UPDATE that changed " +
 										"nothing. With min_rows, both must be true. Default: no upper limit.",
+								),
+							).put(
+								"at_commit",
+								prop(
+									"boolean",
+									"Let the statements that meet the conditions run, and pause once, at the COMMIT of " +
+										"their transaction: for an app " +
+										"that stores rows in its own loop. query_transaction then shows the rows and " +
+										"edit_transaction changes " +
+										"them before they are saved. matched_table is that of the first such statement. " +
+										"Only for transactions " +
+										"begun with beginTransaction() or BEGIN after the breakpoint was set; one that " +
+										"is rolled back does not pause, nor " +
+										"does a statement outside a transaction. Not with slower_than_ms, only_if_failed, min_rows, " +
+										"max_rows or if_write_locked record. Default false.",
 								),
 							).put(
 								"auto_resume_seconds",
@@ -310,6 +327,43 @@ class BreakpointTools(
 				readOnly = false,
 				destructive = true,
 			) { args, deadline, _ -> editArray(args, deadline) },
+			tool(
+				"query_transaction",
+				"Query a paused transaction",
+				"Runs one query on the connection of a paused statement, which stays paused. Unlike query, it sees what the " +
+					"open transaction has changed and not saved yet, temporary tables and the app's own SQL functions, and works while " +
+					"the transaction keeps the database locked. The table changed_rows lists what the transaction has changed, in order: " +
+					"table_name, row_id and change (insert, update or delete), triggers included. Example: SELECT * FROM item WHERE " +
+					"rowid IN (SELECT row_id FROM changed_rows WHERE table_name = 'item'). It lacks tables made WITHOUT ROWID, rows that " +
+					"a REPLACE or a DELETE without a WHERE removed, and changes past the first 100000 " +
+					"(changed_rows_left_out counts those); a " +
+					"change that was undone stays in it. It is there only in a transaction begun with " +
+					"beginTransaction() or BEGIN while a breakpoint with at_commit was on. " +
+					"The rest is as in the result of query: at most max_rows rows. ${DatabaseTools.PAGING_NOTE} " +
+					"${DatabaseTools.VALUES_NOTE} " +
+					"TEXT cells are cut at ${DatabaseTools.MAX_TEXT_BYTES} bytes and BLOBs at ${DatabaseTools.MAX_BLOB_BYTES}: " +
+					DatabaseTools.CUT_CELLS_NOTE,
+				transactionSchema("The query. Default: SELECT * FROM changed_rows.", required = false, offset = true),
+				readOnly = true,
+			) { args, deadline, cancel -> queryTransaction(args, deadline, cancel) },
+			tool(
+				"edit_transaction",
+				"Edit a paused transaction",
+				"Runs one INSERT, UPDATE, DELETE or REPLACE on the real tables inside the open transaction of a paused statement, " +
+					"which stays paused. The change is saved if the app commits, and lost if the transaction is rolled back. " +
+					"To change the rows an app stored in its own loop, pause at the end with a breakpoint with at_commit. " +
+					"Triggers and constraints apply. The app is not told, and its objects do not change. Works " +
+					"also in a Room database. An sql that fails changes nothing, but some errors, such as a full disk, INSERT OR " +
+					"ROLLBACK or the time limit, make SQLite roll back the whole transaction: the error then has " +
+					"transaction_lost true, and the paused statement " +
+					"and the later ones of its transaction fail as after abort_transaction. If the statement stopped after " +
+					"it ran, undo_statement takes back this change too. " +
+					"The result has changes, last_insert_rowid and, with RETURNING, the rows as in the result of " +
+					"execute. Outside a transaction use execute.",
+				transactionSchema("The statement.", required = true, offset = false),
+				readOnly = false,
+				destructive = true,
+			) { args, deadline, cancel -> editTransaction(args, deadline, cancel) },
 			tool(
 				"set_statement_args",
 				"Change a paused statement's values",
@@ -497,6 +551,30 @@ class BreakpointTools(
 		return schema
 	}
 
+	private fun transactionSchema(
+		sql: String,
+		required: Boolean,
+		offset: Boolean,
+	): JSONObject {
+		val schema = idSchema("The paused statement's id, from list_breakpoints.")
+		val properties =
+			schema
+				.getJSONObject("properties")
+				.put("sql", prop("string", sql))
+				.put(
+					"args",
+					JSONObject()
+						.put("type", JSONArray(listOf("array", "object")))
+						.put("description", "Values to bind: an array for ?, or an object of names and values for :name. As in query."),
+				).put(
+					"max_rows",
+					prop("integer", "Rows to return. Default ${DatabaseTools.DEFAULT_MAX_ROWS}, at most ${DatabaseTools.MAX_ROWS}."),
+				)
+		if (offset) properties.put("offset", prop("integer", "Rows to skip. Default 0."))
+		if (required) schema.put("required", JSONArray(listOf("id", "sql")))
+		return schema
+	}
+
 	private fun idSchema(
 		description: String,
 		required: Boolean = true,
@@ -548,6 +626,7 @@ class BreakpointTools(
 					condition.slowerThanMs,
 					condition.onlyIfFailed,
 					condition.rows,
+					condition.atCommit,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -700,6 +779,69 @@ class BreakpointTools(
 		// The connection can write, but what it changes is gone with the table.
 		if (result.columns.isEmpty()) throw McpToolError("sql must be a query, such as a SELECT. edit_statement_array changes the array.")
 		return DatabaseTools.encodeResult(result, offset).put("items_left_out", array.size - array.rows.size)
+	}
+
+	private fun queryTransaction(
+		args: JSONObject,
+		deadline: Long?,
+		cancel: McpCancel,
+	): JSONObject {
+		val sql = if (args.isNull("sql")) "SELECT * FROM changed_rows" else stringArg(args, "sql")
+		val offset = intArg(args, "offset", 0, 0, Long.MAX_VALUE)
+		val result = runSql(args, sql, offset, deadline, cancel, writes = false)
+		return DatabaseTools.encodeResult(result.rows, offset).put("changed_rows_left_out", result.changesLeftOut)
+	}
+
+	private fun editTransaction(
+		args: JSONObject,
+		deadline: Long?,
+		cancel: McpCancel,
+	): JSONObject {
+		val id = requiredId(args)
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		if (!statement.transaction.open) {
+			throw McpToolError("Statement $id is not in a transaction. Use execute to change saved rows.")
+		}
+		val result = runSql(args, stringArg(args, "sql"), 0, deadline, cancel, writes = true)
+		return DatabaseTools.encodeWrite(ExecuteResult(result.changes, result.lastInsertRowid, result.rows))
+	}
+
+	private fun runSql(
+		args: JSONObject,
+		sql: String,
+		offset: Long,
+		deadline: Long?,
+		cancel: McpCancel,
+		writes: Boolean,
+	): TransactionResult {
+		val id = requiredId(args)
+		val bind = DatabaseTools.bindArgs(args)
+		val maxRows = intArg(args, "max_rows", DatabaseTools.DEFAULT_MAX_ROWS.toLong(), 1, DatabaseTools.MAX_ROWS.toLong()).toInt()
+		val limits =
+			QueryLimits(maxRows, DatabaseTools.MAX_TEXT_BYTES, DatabaseTools.MAX_BLOB_BYTES, DatabaseTools.MAX_TOTAL_BYTES)
+		val result =
+			try {
+				breakpoints.runSql(
+					id,
+					sql,
+					bind.values,
+					bind.names,
+					offset,
+					limits,
+					deadline ?: (clock() + DatabaseTools.DEADLINE_MS),
+					writes,
+					cancel::onCancel,
+				)
+			} catch (e: DebugEngineException) {
+				throw McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+			} catch (e: StatementBreakpoints.TransactionLostException) {
+				throw McpToolError(
+					"${e.message?.let { "$it. " }.orEmpty()}SQLite rolled the app's whole transaction back. " +
+						"Statement $id fails when it is resumed.",
+					JSONObject().put("transaction_lost", true),
+				)
+			}
+		return result ?: throw notPaused(id)
 	}
 
 	private fun pausedArray(id: Long): Pair<PausedStatement, StatementArray> {

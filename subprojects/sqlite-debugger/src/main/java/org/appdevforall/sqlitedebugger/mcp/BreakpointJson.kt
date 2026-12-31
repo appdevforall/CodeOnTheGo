@@ -32,6 +32,7 @@ internal object BreakpointJson {
 		val slowerThanMs: Long?,
 		val onlyIfFailed: Boolean,
 		val rows: LongRange?,
+		val atCommit: Boolean,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -46,6 +47,12 @@ internal object BreakpointJson {
 		val rows = rowsArg(args)
 		if (rows != null && onlyIfFailed) {
 			throw McpToolError("A statement that failed has no number of rows, so only_if_failed cannot go with min_rows or max_rows.")
+		}
+		val atCommit = booleanArg(args, "at_commit")
+		if (atCommit && (slowerThanMs != 0L || onlyIfFailed || rows != null)) {
+			throw McpToolError(
+				"at_commit cannot go with slower_than_ms, only_if_failed, min_rows or max_rows, which stop right after a statement.",
+			)
 		}
 		if (sql == null && tableName == null && column == null && verbs == null && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
 			throw McpToolError(
@@ -67,6 +74,7 @@ internal object BreakpointJson {
 				RECORD -> true
 				else -> throw McpToolError("if_write_locked cannot be $choice; use $PAUSE or $RECORD.")
 			}
+		if (atCommit && record) throw McpToolError("at_commit stops with the write lock held, so if_write_locked must be $PAUSE.")
 		return Condition(
 			sql,
 			table,
@@ -76,6 +84,7 @@ internal object BreakpointJson {
 			if (slowerThanMs == 0L) null else slowerThanMs,
 			onlyIfFailed,
 			rows,
+			atCommit,
 		)
 	}
 
@@ -104,6 +113,7 @@ internal object BreakpointJson {
 				slowerThanMs = c.slowerThanMs,
 				onlyIfFailed = c.onlyIfFailed,
 				rows = c.rows,
+				atCommit = c.atCommit,
 			)
 		}
 	}
@@ -119,6 +129,7 @@ internal object BreakpointJson {
 			.put("only_if_failed", b.onlyIfFailed)
 			.put("min_rows", b.rows?.first ?: JSONObject.NULL)
 			.put("max_rows", b.rows?.last?.takeIf { it != Long.MAX_VALUE } ?: JSONObject.NULL)
+			.put("at_commit", b.atCommit)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
 			.put("if_write_locked", if (b.recordIfWriteLocked) RECORD else PAUSE)
