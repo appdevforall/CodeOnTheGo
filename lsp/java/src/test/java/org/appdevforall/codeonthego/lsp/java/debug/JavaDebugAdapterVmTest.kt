@@ -26,6 +26,8 @@ import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
 
 class JavaDebugAdapterVmTest {
 	@Test
@@ -261,6 +263,55 @@ class JavaDebugAdapterVmTest {
 		adapter.onConnectedToVm(next.proxy)
 
 		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
+	}
+
+	@Test
+	fun `an app that no longer answers does not keep the next one out, and may disconnect later`() {
+		val client = clientOf()
+		val adapter = adapterWith(client)
+		val stuck = CountDownLatch(1)
+		val vm = JdiFake.of<VirtualMachine> { name, _ -> if (name == "exit") stuck.await(20, SECONDS) else null }
+		val old = connection(adapter, vm.proxy)
+		adapter.vms += old
+
+		val start = System.nanoTime()
+		adapter.endClient(old.client)
+		// The launch goes on without it after 5 s.
+		assertThat(System.nanoTime() - start).isLessThan(5_000_000_000)
+		val next = quietVm()
+		adapter.onConnectedToVm(next.proxy)
+		stuck.countDown()
+		adapter.vmDisconnectEvent(JdiFake.of<VMDisconnectEvent> { name, _ -> if (name == "virtualMachine") vm.proxy else null }.proxy)
+
+		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
+		verify(exactly = 0) { client.onDisconnect(any()) }
+	}
+
+	@Test
+	fun `a VM whose connection was cut off meanwhile is let go`() {
+		val client = clientOf()
+		val adapter = adapterWith(client)
+		val gate = Gate()
+		val late = gate.vm(quiet)
+
+		adapter.onConnectedToVm(late.proxy) { false }
+
+		assertThat(adapter.vms).isEmpty()
+		assertThat(gate.releases()).isEqualTo(1)
+		verify(exactly = 0) { client.onAttach(any()) }
+	}
+
+	@Test
+	fun `closing the debugger tells the client, which still holds the app's process`() {
+		val client = clientOf()
+		val adapter = adapterWith(client)
+		val attached = connection(adapter, JdiFake.of<VirtualMachine>().proxy)
+		adapter.vms += attached
+
+		adapter.close()
+
+		verify(timeout = 5_000, exactly = 1) { client.onDisconnect(attached.client) }
+		assertThat(adapter.vms).isEmpty()
 	}
 
 	/** A client that expects only a VM that holds [code], or any VM without one. */

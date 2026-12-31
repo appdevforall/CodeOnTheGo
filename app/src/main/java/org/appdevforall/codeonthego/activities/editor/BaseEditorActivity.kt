@@ -1894,6 +1894,8 @@ abstract class BaseEditorActivity :
 			}
 	}
 
+	private var lastDebuggerState = DebuggerConnectionState.DETACHED
+
 	protected open fun onDebuggerConnectionStateChanged(state: DebuggerConnectionState) {
 		log.debug("onDebuggerConnectionStateChanged: {}", state)
 		// Not only ATTACHED: with a breakpoint right after the attach, the stop can be the first state seen.
@@ -1902,7 +1904,9 @@ abstract class BaseEditorActivity :
 		}
 
 		debuggerService?.onConnectionStateUpdated(newState = state)
-		if (state == DebuggerConnectionState.ATTACHED) {
+		val justAttached = lastDebuggerState < DebuggerConnectionState.ATTACHED && state >= DebuggerConnectionState.ATTACHED
+		lastDebuggerState = state
+		if (justAttached || state == DebuggerConnectionState.ATTACHED) {
 			// if a VM was just attached, make sure the debugger fragment is visible
 			bottomSheetViewModel.setSheetState(
 				sheetState = BottomSheetBehavior.STATE_HALF_EXPANDED,

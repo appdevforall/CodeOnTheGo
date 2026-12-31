@@ -3,10 +3,16 @@ package org.appdevforall.codeonthego.actions.build
 import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.isPluginProject
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.TargetRuntimeArgs
+import org.appdevforall.codeonthego.utils.flashError
 
 /**
  * @author Akash Yadav
@@ -25,4 +31,13 @@ abstract class AbstractRunAction(
 			} else {
 				TargetRuntimeArgs.forRunAndDebug(IDEApplication.instance)
 			}
+
+	// Building now would reinstall over the app that a debug launch is starting. While a build runs, the
+	// tap cancels it.
+	override suspend fun preExec(data: ActionData): Boolean {
+		if (!DebugLauncher.isLaunching || data.getActivity().isBuildInProgress()) return super.preExec(data)
+		val activity = data.requireActivity()
+		withContext(Dispatchers.Main.immediate) { activity.flashError(R.string.debug_err_launch_running) }
+		return false
+	}
 }

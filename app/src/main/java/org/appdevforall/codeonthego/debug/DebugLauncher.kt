@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -35,7 +36,7 @@ object DebugLauncher {
 	private val launching = Mutex()
 	private val strangerReported = AtomicBoolean()
 
-	/** Whether an app is being launched; not while the card waits. Debug checks this before it builds. */
+	/** Whether an app is being launched; not while the card waits. Run and Debug check this before they build. */
 	val isLaunching: Boolean
 		get() = launching.isLocked
 
@@ -64,6 +65,13 @@ object DebugLauncher {
 		if (!launching.tryLock()) return refuseSecondLaunch(context)
 		try {
 			return launchSession(context.applicationContext, packageName, launchIntent)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			// Restart and Try again have nobody above them who would catch this.
+			log.error("The debug launch failed", e)
+			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
+			return false
 		} finally {
 			launching.unlock()
 		}

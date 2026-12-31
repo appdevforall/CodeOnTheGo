@@ -49,28 +49,42 @@ class JDWPListenerThreadTest {
 	}
 
 	@Test
-	fun `a stranger that says nothing keeps the app out for no moment, and is cut off`() {
-		val stranger = connect()
-		listen(limit = 6.seconds)
+	fun `a stranger that says nothing keeps the app out for no moment`() {
+		connect()
+		listen(limit = 60.seconds)
 		startApp()
 
-		assertThat(vms.poll(5, SECONDS)).isNotNull()
+		assertThat(vms.poll(30, SECONDS)).isNotNull()
 		assertThat(cutOff).isEmpty()
-
-		assertThat(cutOff.poll(10, SECONDS)).isEqualTo(stranger.localPort)
-		stranger.assertClosed()
 	}
 
 	@Test
-	fun `a stranger that greets and then says nothing is cut off, and the app gets in after it`() {
-		listen(limit = 1.seconds)
-		val stranger = connect().apply { getOutputStream().write("JDWP-Handshake".toByteArray()) }
+	fun `strangers that say nothing, at once or after the greeting, are cut off, and the app gets in after them`() {
+		listen(limit = 3.seconds)
+		val silent = connect()
+		val greeting = connect().apply { getOutputStream().write("JDWP-Handshake".toByteArray()) }
 
-		assertThat(cutOff.poll(10, SECONDS)).isEqualTo(stranger.localPort)
-		stranger.assertClosed()
+		val ports = listOf(cutOff.poll(20, SECONDS), cutOff.poll(20, SECONDS))
+		assertThat(ports).containsExactly(silent.localPort, greeting.localPort)
+		silent.assertClosed()
+		greeting.assertClosed()
 
 		startApp()
-		assertThat(vms.poll(20, SECONDS)).isNotNull()
+		assertThat(vms.poll(30, SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `more connections than CoGo serves at a time are closed at once, and there is room again later`() {
+		listen(limit = 3.seconds)
+		repeat(JDWPListenerThread.MAX_UNPROVEN) { connect() }
+		val oneTooMany = connect()
+
+		oneTooMany.assertClosed()
+		assertThat(cutOff).isEmpty()
+
+		repeat(JDWPListenerThread.MAX_UNPROVEN) { assertThat(cutOff.poll(20, SECONDS)).isNotNull() }
+		startApp()
+		assertThat(vms.poll(30, SECONDS)).isNotNull()
 	}
 
 	@Test
@@ -94,6 +108,26 @@ class JDWPListenerThreadTest {
 		assertThat(late.waitFor(20, SECONDS)).isTrue()
 		assertThat(app.allThreads()).isNotEmpty()
 		assertThat(cutOff).isEmpty()
+	}
+
+	@Test
+	fun `a VM that is ready only after its connection was cut off is not accepted`() {
+		val accepted = LinkedBlockingQueue<Boolean>()
+		JDWPListenerThread(
+			listener = state,
+			createVm = Bootstrap.virtualMachineManager()::createVirtualMachine,
+			onConnect = { _, _, accept ->
+				cutOff.put(state.port)
+				Thread.sleep(3_500)
+				accepted += accept()
+			},
+			onSilent = {},
+			limit = 3.seconds,
+		).start()
+		startApp()
+
+		assertThat(cutOff.poll(30, SECONDS)).isNotNull()
+		assertThat(accepted.poll(30, SECONDS)).isFalse()
 	}
 
 	@Test
@@ -138,12 +172,9 @@ class JDWPListenerThreadTest {
 		listener = state,
 		createVm = Bootstrap.virtualMachineManager()::createVirtualMachine,
 		onConnect = { vm, _, accepted ->
-			if (accept()) {
-				accepted()
+			if (accept() && accepted()) {
 				attach()
 				vms += vm
-			} else {
-				vm.dispose()
 			}
 		},
 		onSilent = { cutOff += it },

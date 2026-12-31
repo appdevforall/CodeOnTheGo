@@ -1,11 +1,13 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
+import androidx.annotation.VisibleForTesting
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.spi.Connection
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.Socket
 import java.util.Timer
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.schedule
 import kotlin.concurrent.thread
@@ -19,18 +21,21 @@ import kotlin.time.Duration.Companion.seconds
  * that greets like an app and stops then can still hold up another until it is cut off.
  *
  * @param createVm makes a VM of a connection after the greeting. Blocks until the other side answers.
- * @param onConnect gets the VM, its start codes, and a function to call once the VM is accepted: from
- *   then on the connection stays open.
+ * @param onConnect gets the VM, its start codes, and a function to call before the VM is attached: true
+ *   means that the connection stays open from then on, false that it was cut off already.
  * @param onSilent is told the port of a stranger that was cut off because it stopped answering.
  */
 internal class JDWPListenerThread(
 	private val listener: ListenerState,
 	private val createVm: (Connection) -> VirtualMachine,
-	private val onConnect: (vm: VirtualMachine, codes: Set<Long>, accepted: () -> Unit) -> Unit,
+	private val onConnect: (vm: VirtualMachine, codes: Set<Long>, accepted: () -> Boolean) -> Unit,
 	private val onSilent: (port: Int) -> Unit,
 	private val limit: Duration = SILENCE_LIMIT,
 ) : Thread("JDWPListenerThread") {
 	private val watch = Timer("JDWPSilenceWatch", true)
+
+	// So that an app that floods the port can't use up CoGo's threads.
+	private val slots = Semaphore(MAX_UNPROVEN)
 
 	override fun run() {
 		while (!isInterrupted) {
@@ -43,7 +48,18 @@ internal class JDWPListenerThread(
 					logger.error("An error occurred while listening for VM connections", e)
 					continue
 				}
-			thread(name = "JDWPConnection-${socket.port}", isDaemon = true) { serve(socket) }
+			if (!slots.tryAcquire()) {
+				logger.warn("Too many connections; closed the one from port {}", socket.port)
+				socket.close()
+				continue
+			}
+			thread(name = "JDWPConnection-${socket.port}", isDaemon = true) {
+				try {
+					serve(socket)
+				} finally {
+					slots.release()
+				}
+			}
 		}
 		logger.debug("The listener has ended")
 	}
@@ -61,7 +77,7 @@ internal class JDWPListenerThread(
 			val connection = JdwpConnection(socket)
 			connection.handshake()
 			val vm = createVm(connection)
-			onConnect(vm, StartGateRelease.codes(vm)) { accepted = cutOff.cancel() }
+			onConnect(vm, StartGateRelease.codes(vm)) { cutOff.cancel().also { accepted = it } }
 		} catch (e: Throwable) {
 			logger.warn("The connection from port {} is not an app to debug, or failed", socket.port, e)
 		} finally {
@@ -74,8 +90,12 @@ internal class JDWPListenerThread(
 		}
 	}
 
-	private companion object {
+	companion object {
 		private val logger = LoggerFactory.getLogger(JDWPListenerThread::class.java)
+
+		/** How many connections are served at a time before one proves to be the app to debug. */
+		@VisibleForTesting
+		const val MAX_UNPROVEN = 32
 
 		// The app greets within milliseconds, and nobody waits for a silent stranger. So generous, for a
 		// phone that is short of memory.
