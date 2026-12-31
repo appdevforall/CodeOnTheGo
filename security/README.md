@@ -370,13 +370,19 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
 - **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger
   lands, each of them hides too. A row on the Security page says what is known about this phone, in this order: what
   the last rehearsed or checked three-finger tap showed (did it end in a cancel?), whether a maker's own setting says
-  the gesture is on, and whether the maker is known for such gestures. The row opens `PhoneGesturesActivity`, which runs
-  the check with the real detector and shows the steps for this maker; pictures and the other makers' steps come
-  only when asked for. After a rehearsal in which the phone took the tap, Settings says so and offers that page.
+  the gesture is on, and whether the maker is known for such gestures. The row, or the button in it, opens
+  `PhoneGesturesActivity`: what the problem is, a test with the real detector, and the steps for this maker. Each of
+  its pages asks for one thing, and each place in the phone's settings (`PhoneGestures.Fix`) is a page of its own,
+  since the settings cover the app and the user must remember the steps. Back from there the app reads the maker's
+  switches again and says whether the step is done; it stores no progress, and asks where it cannot read them. The
+  test at the end has the last word. "I cannot find the switch" leads to a search of the settings. After a rehearsal
+  in which the phone took the tap, Settings says so and offers the steps.
   Tested phones that take the touch: OPPO CPH2471 (ColorOS 12.1, on by default there) and OnePlus 6T (OxygenOS 11, off
   as found). An itel A667L waits for the swipe, so it has no problem. The other makers' steps come from help
-  pages and are marked as not tried. The pictures were taken on the two tested phones; add a maker with its pictures
-  in `PhoneGestures.Maker`.
+  pages and are marked as not tried. The pictures were taken on the two tested phones, without the
+  drawing above OPPO's switches so that the switches fit on the screen, and stay hidden until asked for;
+  add a maker with its places in `PhoneGestures.Maker`. That OPPO's two settings follow its two screenshot switches is
+  read from their names, not tried; its split-screen switch is not known to be readable.
 
 ## Launcher shortcuts (ADFA-7375)
 
@@ -474,7 +480,7 @@ folder leaves the folder it was writing, which a new clone into it refuses as no
 Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
 app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
 that would name the wipe. Settings says so below the switches, under a heading that names both
-features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
+features (`SecurityWarnings`, which numbers its rows), and to uninstall them (`BuiltAppsNotice`); it also says that the app
 stays, as the game. The projects folder, `/sdcard/CodeOnTheGoProjects`, keeps its name in
 shared storage, where any Files app shows it; Settings says so too (`ProjectsFolderNotice`). Instant Hide's own summary says that open files close unsaved; a wipe deletes
 them anyway. Each switch shows all the lines of its summary at any font size: the standard row stops at
@@ -529,7 +535,7 @@ and to close it first with Back, or turn the phone face down to hide (`DialogsWa
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `PhoneGestures.kt` | What is known about this phone's own three-finger gestures: makers, settings, last tap (unit-tested). |
-| `PhoneGesturesActivity.kt` | The page that checks this phone for them and shows how to turn them off (unit-tested). |
+| `PhoneGesturesActivity.kt` | The pages that test this phone for them and show how to turn them off (unit-tested). |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
 | `SecurityController.kt` | One activity's three-finger tap, wipe circle and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |

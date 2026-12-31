@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- One layout for all the pages: PhoneGesturesActivity shows the parts that the current page needs. -->
 <LinearLayout
 	xmlns:android="http://schemas.android.com/apk/res/android"
 	xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -14,8 +15,10 @@
 		app:navigationContentDescription="@string/abc_action_bar_up_description" />
 
 	<ScrollView
+		android:id="@+id/scroll"
 		android:layout_width="match_parent"
-		android:layout_height="match_parent">
+		android:layout_height="match_parent"
+		android:fillViewport="true">
 
 		<LinearLayout
 			android:layout_width="match_parent"
@@ -25,74 +28,75 @@
 			android:paddingBottom="24dp">
 
 			<TextView
-				style="@style/PhoneGesturesTitle"
-				android:text="@string/phone_gestures_title" />
+				android:id="@+id/step"
+				style="@style/PhoneGesturesText"
+				android:textAppearance="?attr/textAppearanceTitleMedium"
+				android:textColor="?attr/colorPrimary" />
 
 			<TextView
-				style="@style/PhoneGesturesText"
-				android:text="@string/phone_gestures_problem" />
+				android:id="@+id/title"
+				style="@style/PhoneGesturesTitle" />
 
 			<TextView
 				android:id="@+id/status"
 				style="@style/PhoneGesturesText"
-				android:textColor="@color/security_warning"
+				android:layout_marginTop="16dp"
+				android:accessibilityLiveRegion="polite"
 				android:textStyle="bold" />
 
 			<TextView
-				style="@style/PhoneGesturesHeading"
-				android:text="@string/phone_gestures_check_heading" />
-
-			<TextView
+				android:id="@+id/text"
 				style="@style/PhoneGesturesText"
-				android:text="@string/phone_gestures_check_text" />
+				android:layout_marginTop="16dp"
+				android:lineSpacingMultiplier="1.15" />
 
-			<TextView
-				android:id="@+id/check_box"
+			<com.google.android.material.button.MaterialButton
+				android:id="@+id/show_picture"
+				style="@style/Widget.Material3.Button.OutlinedButton"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
-				android:layout_marginTop="12dp"
+				android:layout_marginTop="16dp"
+				android:text="@string/phone_gestures_show_picture" />
+
+			<ImageView
+				android:id="@+id/picture"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="16dp"
+				android:adjustViewBounds="true"
+				android:contentDescription="@string/phone_gestures_picture"
+				android:scaleType="fitStart" />
+
+			<TextView
+				android:id="@+id/picture_text"
+				style="@style/PhoneGesturesText"
+				android:text="@string/phone_gestures_picture" />
+
+			<TextView
+				android:id="@+id/test_box"
+				android:layout_width="match_parent"
+				android:layout_height="0dp"
+				android:layout_marginTop="16dp"
+				android:layout_weight="1"
 				android:background="@drawable/phone_gestures_box"
 				android:gravity="center"
 				android:minHeight="180dp"
 				android:padding="16dp"
-				android:text="@string/phone_gestures_check_box"
+				android:text="@string/phone_gestures_test_box"
 				android:textAppearance="?attr/textAppearanceTitleMedium" />
 
-			<TextView
-				android:id="@+id/check_result"
-				style="@style/PhoneGesturesText"
-				android:accessibilityLiveRegion="polite"
-				android:textStyle="bold"
-				android:visibility="gone" />
-
-			<TextView
-				style="@style/PhoneGesturesHeading"
-				android:text="@string/phone_gestures_steps_heading" />
-
-			<TextView
-				android:id="@+id/steps"
-				style="@style/PhoneGesturesText" />
+			<com.google.android.material.button.MaterialButton
+				android:id="@+id/primary"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="16dp" />
 
 			<com.google.android.material.button.MaterialButton
-				android:id="@+id/open_settings"
+				android:id="@+id/secondary"
+				style="@style/Widget.Material3.Button.TextButton"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
-				android:layout_marginTop="16dp"
-				android:text="@string/phone_gestures_open_settings" />
-
-			<com.google.android.material.button.MaterialButton
-				android:id="@+id/more"
-				style="@style/Widget.Material3.Button.OutlinedButton"
-				android:layout_width="match_parent"
-				android:layout_height="wrap_content"
-				android:text="@string/phone_gestures_more" />
-
-			<LinearLayout
-				android:id="@+id/details"
-				android:layout_width="match_parent"
-				android:layout_height="wrap_content"
-				android:orientation="vertical"
-				android:visibility="gone" />
+				android:layout_marginTop="4dp" />
 		</LinearLayout>
 	</ScrollView>
 </LinearLayout>

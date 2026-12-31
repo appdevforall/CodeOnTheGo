@@ -19,15 +19,15 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import androidx.core.view.children
 import androidx.core.view.isVisible
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -40,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowBuild
 import java.time.Duration
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -100,9 +101,35 @@ class PhoneGesturesTest {
 		shadowOf(Looper.getMainLooper()).idle()
 	}
 
-	private fun page() = Robolectric.buildActivity(PhoneGesturesActivity::class.java).setup().get()
+	private fun controller(intent: Intent? = null) = Robolectric.buildActivity(PhoneGesturesActivity::class.java, intent).setup()
 
-	private fun Activity.text(id: Int) = findViewById<TextView>(id).text.toString()
+	private fun page() = controller().get()
+
+	/** The page of the first step, where the message after the rehearsal leads. */
+	private fun steps() = controller(PhoneGesturesActivity.stepsIntent(context))
+
+	private fun Activity.text(id: Int): String? = findViewById<TextView>(id).takeIf { it.isVisible }?.text?.toString()
+
+	private fun Activity.press(id: Int) = check(findViewById<View>(id).takeIf { it.isVisible }!!.performClick())
+
+	private fun Activity.color(id: Int) = findViewById<TextView>(id).currentTextColor
+
+	private fun string(
+		id: Int,
+		vararg args: Any,
+	) = context.getString(id, *args)
+
+	private val red get() = ContextCompat.getColor(context, ResR.color.security_warning)
+	private val green get() = ContextCompat.getColor(context, R.color.success_green)
+
+	/** Presses the button that opens the phone's settings, and comes back. */
+	private fun ActivityController<PhoneGesturesActivity>.toSettingsAndBack(there: () -> Unit = {}) {
+		get().press(R.id.primary)
+		assertThat(shadowOf(get()).nextStartedActivity.action).isEqualTo(Settings.ACTION_SETTINGS)
+		pause()
+		there()
+		resume()
+	}
 
 	@Test
 	fun `before any check, the maker decides, whatever the case of the name, and a brand of a maker counts`() {
@@ -161,64 +188,187 @@ class PhoneGesturesTest {
 	}
 
 	@Test
-	fun `the check says whether the phone took the tap, and keeps the answer`() {
+	fun `the first page is about this phone, in red, and leads to the test when nobody knows`() {
 		phone("Google")
 		val page = page()
-		assertThat(page.findViewById<View>(R.id.check_result).isVisible).isFalse()
-		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_unknown))
-		val red = ContextCompat.getColor(context, ResR.color.security_warning)
-		val statusColor = { page.findViewById<TextView>(R.id.status).currentTextColor }
-		assertThat(statusColor()).isEqualTo(red)
+		val problem = page.findViewById<TextView>(R.id.text).text as Spanned
+		val inRed =
+			problem
+				.getSpans(0, problem.length, ForegroundColorSpan::class.java)
+				.filter { it.foregroundColor == red }
+				.map { problem.substring(problem.getSpanStart(it), problem.getSpanEnd(it)) }
+		assertThat(inRed).containsExactly("Your phone may use three-finger gestures,")
 
-		page.tap(taken = true)
-		assertThat(page.text(R.id.check_result)).isEqualTo(context.getString(ResR.string.phone_gestures_check_taken))
-		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_takes))
-		assertThat(statusColor()).isEqualTo(red)
+		page.press(R.id.primary)
+		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_test_title))
+	}
 
-		page.tap(taken = false, upTime = 3_000)
-		assertThat(page.text(R.id.check_result)).isEqualTo(context.getString(ResR.string.phone_gestures_check_left))
-		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_leaves))
-		assertThat(statusColor()).isEqualTo(ContextCompat.getColor(context, R.color.success_green))
+	@Test
+	fun `the first page of a phone that has the problem says so, and leads to the steps`() {
+		phone("OPPO")
+		PhoneGestures.record(took = true)
+		val page = page()
+		assertThat(page.text(R.id.text)).startsWith("Your phone uses three-finger gestures, such as a screenshot or split screen.")
+
+		page.press(R.id.primary)
+		assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 1, 3))
+	}
+
+	@Test
+	fun `the test says whether the phone took the tap, and keeps the answer`() {
+		phone("Google")
+		for (taken in listOf(true, false)) {
+			val page = page()
+			page.press(R.id.primary)
+			assertThat(page.text(R.id.status)).isNull()
+
+			page.tap(taken)
+			val answer = if (taken) ResR.string.phone_gestures_test_failed else ResR.string.phone_gestures_test_passed
+			assertThat(page.text(R.id.status)).isEqualTo(string(answer))
+			assertThat(page.color(R.id.status)).isEqualTo(if (taken) red else green)
+			assertThat(page.text(R.id.test_box)).isNull()
+			assertThat(state.threeFingerTap).isEqualTo(if (taken) SecurityPreferences.TAP_TAKEN else SecurityPreferences.TAP_LEFT)
+
+			page.press(R.id.primary)
+			assertThat(page.isFinishing).isEqualTo(!taken)
+			if (taken) assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 1, 2))
+			state.threeFingerTap = SecurityPreferences.TAP_NOT_SEEN
+		}
 	}
 
 	@Test
 	fun `a tap where the phone hides the third finger is told as not seen, and one finger says nothing`() {
 		val page = page()
+		page.press(R.id.primary)
 		page.tap(taken = false, fingers = 1)
-		assertThat(page.findViewById<View>(R.id.check_result).isVisible).isFalse()
+		assertThat(page.text(R.id.status)).isNull()
 
 		page.tap(taken = true, fingers = 2, upTime = 3_000)
-		assertThat(page.text(R.id.check_result)).isEqualTo(context.getString(ResR.string.phone_gestures_check_not_seen))
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_test_not_seen))
+		assertThat(page.text(R.id.test_box)).isNotNull()
 		assertThat(state.threeFingerTap).isEqualTo(SecurityPreferences.TAP_NOT_SEEN)
 	}
 
 	@Test
-	fun `the pictures stay hidden until the user asks, this phone's first, and stay open when the page is recreated`() {
-		phone("OnePlus")
-		val controller = Robolectric.buildActivity(PhoneGesturesActivity::class.java).setup()
-		val details = controller.get().findViewById<ViewGroup>(R.id.details)
-		assertThat(details.isVisible).isFalse()
-		assertThat(details.childCount).isEqualTo(0)
-
-		controller.get().findViewById<View>(R.id.more).performClick()
-		assertThat(details.isVisible).isTrue()
-		val pictures = details.children.filterIsInstance<ImageView>().toList()
-		assertThat(pictures).hasSize(3)
-		assertThat(pictures.first().contentDescription).isEqualTo(context.getString(ResR.string.phone_gestures_picture_oneplus))
-
-		controller.recreate()
-		assertThat(controller.get().findViewById<View>(R.id.details).isVisible).isTrue()
+	fun `a phone that passed the last test starts at the test`() {
+		PhoneGestures.record(took = false)
+		assertThat(page().text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_test_title))
 	}
 
 	@Test
-	fun `the steps are this maker's, with a note when nobody tried them`() {
+	fun `each step is a page, which knows from the phone's switches whether the user did the step`() {
 		phone("OPPO")
-		assertThat(page().text(R.id.steps)).isEqualTo(context.getString(ResR.string.phone_gestures_steps_oppo))
+		val switches = listOf("oplus_customize_smart_apperceive_screen_capture", "oplus_customize_screenshot_enable_area_screenshot")
+		switches.forEach { setSwitch(it, on = true) }
+		val controller = steps()
+		val page = controller.get()
+		val step = string(ResR.string.phone_gestures_steps, string(ResR.string.phone_gestures_steps_oppo_screenshot))
+		assertThat(page.text(R.id.text)).isEqualTo(step)
+		assertThat(page.text(R.id.status)).isNull()
+
+		controller.toSettingsAndBack { setSwitch(switches[0], on = false) }
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_still_on))
+		assertThat(page.text(R.id.text)).isEqualTo(step)
+
+		controller.toSettingsAndBack { setSwitch(switches[1], on = false) }
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_off))
+		assertThat(page.text(R.id.text)).isNull()
+
+		// The app cannot read the switch of the second place, so it asks.
+		page.press(R.id.primary)
+		assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+		controller.toSettingsAndBack()
+		assertThat(page.text(R.id.text)).isEqualTo(string(ResR.string.phone_gestures_ask))
+
+		page.press(R.id.primary)
+		assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 3, 3))
+		page.tap(taken = false)
+		page.press(R.id.primary)
+		assertThat(page.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `a failed test after the steps leads to the first step that is not known to be done`() {
+		phone("OPPO")
+		setSwitch("oplus_customize_smart_apperceive_screen_capture", on = false)
+		setSwitch("oplus_customize_screenshot_enable_area_screenshot", on = false)
+		val controller = steps()
+		val page = controller.get()
+		page.press(R.id.primary)
+		controller.toSettingsAndBack()
+		page.press(R.id.primary)
+
+		page.tap(taken = true)
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_test_failed_again))
+		page.press(R.id.primary)
+		assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+	}
+
+	@Test
+	fun `a failed test with every known switch off leads to a search of the settings`() {
+		phone("OnePlus")
+		setSwitch("oem_acc_sensor_three_finger", on = false)
+		val page = steps().get()
+		page.press(R.id.primary)
+		page.tap(taken = true)
+		page.press(R.id.primary)
+		val search = string(ResR.string.phone_gestures_steps, string(ResR.string.phone_gestures_steps_search))
+		assertThat(page.text(R.id.text)).isEqualTo(search)
+	}
+
+	@Test
+	fun `a user who does not find the switch gets a search, and then what to do without one`() {
+		phone("OnePlus")
+		setSwitch("oem_acc_sensor_three_finger", on = true)
+		val controller = steps()
+		val page = controller.get()
+		assertThat(page.text(R.id.secondary)).isNull()
+		controller.toSettingsAndBack()
+		assertThat(page.text(R.id.secondary)).isEqualTo(string(ResR.string.phone_gestures_cannot_find))
+
+		page.press(R.id.secondary)
+		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_turn_off_all))
+		controller.toSettingsAndBack()
+		page.press(R.id.secondary)
+		assertThat(page.text(R.id.text)).endsWith(string(ResR.string.phone_gestures_give_up))
+	}
+
+	@Test
+	fun `the picture stays hidden until the user asks, and it and the page stay when the screen is recreated`() {
+		phone("OPPO")
+		val controller = steps()
+		controller.toSettingsAndBack()
+		controller.get().press(R.id.primary)
+		assertThat(controller.get().text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+		val picture = { controller.get().findViewById<View>(R.id.picture).isVisible }
+		assertThat(picture()).isFalse()
+
+		controller.get().press(R.id.show_picture)
+		assertThat(picture()).isTrue()
+		controller.recreate()
+		assertThat(picture()).isTrue()
+		assertThat(controller.get().text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+	}
+
+	@Test
+	fun `Back goes to the page before, and leaves from the first`() {
+		phone("OPPO")
+		PhoneGestures.record(took = true)
+		val page = page()
+		page.press(R.id.primary)
+
+		page.onBackPressedDispatcher.onBackPressed()
+		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_title))
+		assertThat(page.isFinishing).isFalse()
+		page.onBackPressedDispatcher.onBackPressed()
+		assertThat(page.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `steps that nobody tried say so`() {
 		phone("vivo")
-		val steps = page().text(R.id.steps)
-		assertThat(steps).startsWith(context.getString(ResR.string.phone_gestures_steps_vivo))
-		assertThat(steps).endsWith(context.getString(ResR.string.phone_gestures_steps_untested, "vivo"))
-		phone("Google")
-		assertThat(page().text(R.id.steps)).isEqualTo(context.getString(ResR.string.phone_gestures_steps_other))
+		assertThat(steps().get().text(R.id.text)).endsWith(string(ResR.string.phone_gestures_steps_untested, "vivo"))
+		phone("OPPO")
+		assertThat(steps().get().text(R.id.text)).doesNotContain("We did not try")
 	}
 }

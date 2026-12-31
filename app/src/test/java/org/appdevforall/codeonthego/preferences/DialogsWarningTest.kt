@@ -30,9 +30,9 @@ class DialogsWarningTest {
 
 	@Test
 	fun `the warning says to close a menu first, and is not a button`() {
-		val row = DialogsWarning().onCreateView(context)
+		val row = DialogsWarning(2).onCreateView(context)
 
-		assertThat(row.title.toString()).isEqualTo(context.getString(R.string.idepref_security_dialogs_title))
+		assertThat(row.title.toString()).isEqualTo("2. " + context.getString(R.string.idepref_security_dialogs_title))
 		assertThat(row.summary.toString()).isEqualTo(context.getString(R.string.idepref_security_dialogs_summary))
 		assertThat(row.isSelectable).isFalse()
 	}
@@ -56,7 +56,7 @@ class DialogsWarningTest {
 		val summary = view.findViewById<TextView>(android.R.id.summary)
 		val red = ContextCompat.getColor(context, R.color.security_warning)
 
-		DialogsWarning().onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+		DialogsWarning(2).onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
 
 		for (text in listOf(title, summary)) {
 			assertThat(text.isBoldIn(red)).isTrue()
