@@ -20,6 +20,8 @@ import org.appdevforall.codeonthego.lsp.debug.model.ThreadListResponse
 import org.junit.After
 import org.junit.Test
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -41,7 +43,7 @@ class StartBreakpointsTest {
 
 		runBlocking { scope.launchStartBreakpoints(adapter.client) { emptyList() }.join() }
 
-		assertThat(adapter.calls).containsExactly("setBreakpoints", "releaseStart").inOrder()
+		assertThat(adapter.callsUntilRelease()).containsExactly("setBreakpoints", "releaseStart").inOrder()
 		assertThat(uncaught).isEmpty()
 	}
 
@@ -51,7 +53,7 @@ class StartBreakpointsTest {
 
 		runBlocking { scope.launchStartBreakpoints(adapter.client) { emptyList() }.join() }
 
-		assertThat(adapter.calls).containsExactly("setBreakpoints", "releaseStart").inOrder()
+		assertThat(adapter.callsUntilRelease()).containsExactly("setBreakpoints", "releaseStart").inOrder()
 		assertThat(uncaught).isEmpty()
 	}
 
@@ -66,7 +68,7 @@ class StartBreakpointsTest {
 			}
 		}
 
-		assertThat(adapter.calls).containsExactly("setBreakpoints", "releaseStart").inOrder()
+		assertThat(adapter.callsUntilRelease()).containsExactly("setBreakpoints", "releaseStart").inOrder()
 		never.cancel()
 	}
 
@@ -87,7 +89,7 @@ class StartBreakpointsTest {
 			job.join()
 		}
 
-		assertThat(adapter.calls).containsExactly("setBreakpoints", "releaseStart").inOrder()
+		assertThat(adapter.callsUntilRelease()).containsExactly("setBreakpoints", "releaseStart").inOrder()
 		never.cancel()
 	}
 
@@ -98,13 +100,20 @@ class StartBreakpointsTest {
 
 		runBlocking { scope.launchStartBreakpoints(adapter.client) { emptyList() }.join() }
 
-		assertThat(adapter.calls).containsExactly("releaseStart")
+		assertThat(adapter.callsUntilRelease()).containsExactly("releaseStart")
 	}
 
 	private class FakeAdapter(
 		private val onSetBreakpoints: suspend () -> BreakpointResponse,
 	) : IDebugAdapter {
-		val calls = Collections.synchronizedList(mutableListOf<String>())
+		private val calls = Collections.synchronizedList(mutableListOf<String>())
+		private val released = CountDownLatch(1)
+
+		/** The release comes from the job's completion handler, which can run a moment after join has returned. */
+		fun callsUntilRelease(): List<String> {
+			released.await(5, TimeUnit.SECONDS)
+			return calls
+		}
 
 		val client =
 			RemoteClient(
@@ -123,6 +132,7 @@ class StartBreakpointsTest {
 
 		override fun releaseStart(client: RemoteClient) {
 			calls += "releaseStart"
+			released.countDown()
 		}
 
 		override suspend fun connectDebugClient(client: IDebugClient) = error("unused")
