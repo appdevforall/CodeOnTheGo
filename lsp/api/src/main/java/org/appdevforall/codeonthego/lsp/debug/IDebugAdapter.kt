@@ -81,14 +81,16 @@ interface IDebugAdapter {
 
 	/**
 	 * Let only the threads go on by which the app of [client] receives messages from the IDE, so that a
-	 * paused app can be asked to exit and none of its own code runs meanwhile (ADFA-7720). Does nothing
-	 * to an app that is not paused. Blocks on JDWP: call it off the main thread.
+	 * paused app can be asked to exit and none of its own code runs meanwhile (ADFA-7720). For an app
+	 * that is about to end: its breakpoints are off from then on. Blocks on JDWP: call it off the main
+	 * thread.
 	 */
 	fun wakeForMessages(client: RemoteClient) {}
 
 	/**
-	 * End the app of [client], if it is still connected. Its threads stay where they are, so a paused
-	 * app runs none of its own code. Blocks on JDWP: call it off the main thread.
+	 * End the app of [client], if it is still connected, and wait until another VM can attach. Its
+	 * threads stay where they are, so a paused app runs none of its own code. Blocks: call it off the
+	 * main thread.
 	 */
 	fun endClient(client: RemoteClient) {}
 

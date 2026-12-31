@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.sun.jdi.ClassType
 import com.sun.jdi.LongValue
+import com.sun.jdi.ReferenceType
 import com.sun.jdi.VirtualMachine
 import org.slf4j.LoggerFactory
 
@@ -19,19 +20,19 @@ internal object StartGateRelease {
 	private val logger = LoggerFactory.getLogger(StartGateRelease::class.java)
 
 	/**
-	 * The codes in every loaded copy of the gate, empty when the VM has none. The app got its code with
-	 * the debugger's port (ADFA-7720). Never throws.
+	 * The codes in every loaded copy of the gate that can be read, empty when the VM has none. The app
+	 * got its code with the debugger's port (ADFA-7720). Never throws.
 	 */
 	fun codes(vm: VirtualMachine): Set<Long> =
-		try {
-			vm
-				.classesByName(CLASS_NAME)
-				.mapNotNull { type -> type.fieldByName(CODE_FIELD_NAME)?.let { (type.getValue(it) as? LongValue)?.value() } }
-				.toSet()
-		} catch (e: Exception) {
-			logger.warn("Could not read the start code", e)
-			emptySet()
-		}
+		gates(vm)
+			.mapNotNull { type ->
+				try {
+					type.fieldByName(CODE_FIELD_NAME)?.let { (type.getValue(it) as? LongValue)?.value() }
+				} catch (e: Exception) {
+					logger.warn("Could not read the start code in {}", type, e)
+					null
+				}
+			}.toSet()
 
 	/**
 	 * Sets `released` on every loaded class named [CLASS_NAME]: Quick Build can load it in two
@@ -41,14 +42,7 @@ internal object StartGateRelease {
 	 */
 	fun release(vm: VirtualMachine): Int {
 		var released = 0
-		val types =
-			try {
-				vm.classesByName(CLASS_NAME)
-			} catch (e: Exception) {
-				logger.warn("Could not look up the start gate", e)
-				return 0
-			}
-		for (type in types) {
+		for (type in gates(vm)) {
 			try {
 				if (type !is ClassType) continue
 				val field = type.fieldByName(FIELD_NAME) ?: continue
@@ -61,4 +55,12 @@ internal object StartGateRelease {
 		logger.info("Released {} start gate(s)", released)
 		return released
 	}
+
+	private fun gates(vm: VirtualMachine): List<ReferenceType> =
+		try {
+			vm.classesByName(CLASS_NAME)
+		} catch (e: Exception) {
+			logger.warn("Could not look up the start gate", e)
+			emptyList()
+		}
 }
