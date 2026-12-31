@@ -60,7 +60,7 @@ class AnalyticsManager : IAnalyticsManager {
 
 	override fun initialize() {
 		consentGranted = true
-		analytics.setAnalyticsCollectionEnabled(true)
+		ifAvailable("consent") { setAnalyticsCollectionEnabled(true) }
 		trackAppOpen()
 		startSession()
 	}
@@ -70,13 +70,13 @@ class AnalyticsManager : IAnalyticsManager {
 			Bundle().apply {
 				putLong("timestamp", System.currentTimeMillis())
 			}
-		analytics.logEvent("app_opened", bundle)
+		send("app_opened", bundle)
 
 		val dauBundle =
 			Bundle().apply {
 				putLong("date", System.currentTimeMillis())
 			}
-		analytics.logEvent("daily_active_user", dauBundle)
+		send("daily_active_user", dauBundle)
 	}
 
 	override fun startSession() {
@@ -85,7 +85,7 @@ class AnalyticsManager : IAnalyticsManager {
 			Bundle().apply {
 				putLong("timestamp", sessionStartTime)
 			}
-		analytics.logEvent("session_started", bundle)
+		send("session_started", bundle)
 	}
 
 	override fun endSession() {
@@ -98,14 +98,14 @@ class AnalyticsManager : IAnalyticsManager {
 					putLong("duration_ms", sessionDuration)
 					putLong("duration_minutes", durationInMinutes)
 				}
-			analytics.logEvent("session_ended", endBundle)
+			send("session_ended", endBundle)
 
 			val stickinessBundle =
 				Bundle().apply {
 					putLong("session_minutes", durationInMinutes)
 					putLong("timestamp", System.currentTimeMillis())
 				}
-			analytics.logEvent("time_spent_in_app", stickinessBundle)
+			send("time_spent_in_app", stickinessBundle)
 
 			sessionStartTime = 0
 		}
@@ -117,7 +117,7 @@ class AnalyticsManager : IAnalyticsManager {
 				putLong("project_hash", projectPath.hashCode().toLong())
 				putLong("timestamp", System.currentTimeMillis())
 			}
-		analytics.logEvent("project_opened", bundle)
+		send("project_opened", bundle)
 	}
 
 	override fun trackFeatureUsed(featureName: String) {
@@ -126,7 +126,7 @@ class AnalyticsManager : IAnalyticsManager {
 				putString("feature_name", featureName)
 				putLong("timestamp", System.currentTimeMillis())
 			}
-		analytics.logEvent("feature_used", bundle)
+		send("feature_used", bundle)
 	}
 
 	override fun trackError(
@@ -139,14 +139,14 @@ class AnalyticsManager : IAnalyticsManager {
 				putLong("error_hash", errorMessage.hashCode().toLong())
 				putLong("timestamp", System.currentTimeMillis())
 			}
-		analytics.logEvent("app_error", bundle)
+		send("app_error", bundle)
 	}
 
 	override fun setUserProperty(
 		key: String,
 		value: String,
 	) {
-		analytics.setUserProperty(key, value)
+		ifAvailable(key) { setUserProperty(key, value) }
 	}
 
 	override fun trackScreenView(screenName: String) {
@@ -155,22 +155,35 @@ class AnalyticsManager : IAnalyticsManager {
 				putString(FirebaseAnalytics.Param.SCREEN_NAME, screenName)
 				putString(FirebaseAnalytics.Param.SCREEN_CLASS, screenName)
 			}
-		analytics.logEvent(FirebaseAnalytics.Event.SCREEN_VIEW, bundle)
+		send(FirebaseAnalytics.Event.SCREEN_VIEW, bundle)
 	}
 
 	override fun trackMetric(metric: Metric) {
 		val bundle = metric.asBundle()
 		bundle.putLong("timestamp", System.currentTimeMillis())
 
-		// Reaching `analytics` initializes FirebaseAnalytics, which throws outright when the default
-		// FirebaseApp was never initialized in this process. Measuring a feature must never be able
-		// to break it: DeepLinkActivity is exported and logs before it does anything else, so an
-		// uninitialized Firebase would turn every incoming link into a crash rather than a lost
-		// event. Swallowed at this one choke point so no metric call site has to guard for itself.
+		send(metric.eventName, bundle)
+	}
+
+	private fun send(
+		event: String,
+		bundle: Bundle,
+	) = ifAvailable(event) { logEvent(event, bundle) }
+
+	/**
+	 * Reaching [analytics] throws when the default FirebaseApp was never initialized in this process, as when
+	 * Android restarts a process it has just seen end. Measuring a feature must never be able to break it:
+	 * DeepLinkActivity is exported and logs before it does anything else, and the last project opens again
+	 * right after Instant Hide's exit gesture. So a lost [what] is only logged, here, for every caller.
+	 */
+	private fun ifAvailable(
+		what: String,
+		use: FirebaseAnalytics.() -> Unit,
+	) {
 		try {
-			analytics.logEvent(metric.eventName, bundle)
+			analytics.use()
 		} catch (e: IllegalStateException) {
-			log.warn("Dropping metric {}: analytics unavailable.", metric.eventName, e)
+			log.warn("Dropping {}: analytics unavailable.", what, e)
 		}
 	}
 
