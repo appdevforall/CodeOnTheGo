@@ -19,6 +19,7 @@ import org.appdevforall.codeonthego.actions.build.QuickBuildAction
 import org.appdevforall.codeonthego.actions.build.QuickBuildAction.Companion.TapOutcome
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.api.BuildOutputProvider
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.plugins.manager.services.IdeBuildServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.QuickBuildProvider
 import org.appdevforall.codeonthego.plugins.services.QuickBuildAvailability
@@ -141,6 +142,7 @@ internal class PluginQuickBuildCoordinator(
 			foregroundActivity() as? EditorHandlerActivity
 				?: return refused("No editor is open. Open the project in the editor first.")
 		val sessionManager = sessionManager() ?: return refused("Quick Build is still starting. Try again in a moment.")
+		if (DebugLauncher.isLaunching) return refused(activity.getString(R.string.debug_err_launch_running))
 		if (QuickBuildAction.isBlockedByStandardBuild()) return refused(IdeBuildServiceImpl.BUILD_IN_PROGRESS_REASON)
 		if (QuickBuildAction.currentTone() == QuickBuildTone.BUILDING) return refused(ALREADY_RUNNING)
 

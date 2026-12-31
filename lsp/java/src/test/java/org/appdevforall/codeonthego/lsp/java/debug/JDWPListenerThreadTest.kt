@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -171,6 +172,31 @@ class JDWPListenerThreadTest {
 		stranger.getOutputStream().write(ByteBuffer.allocate(4).putInt(Int.MAX_VALUE).array())
 
 		assertThrows(IOException::class.java) { connection.readPacket() }
+	}
+
+	@Test
+	fun `only the accepted app may send a large packet`() {
+		val peer = connect()
+		var accepted = false
+		val connection = JdwpConnection(state.accept().also { sockets += it }, { accepted })
+		val size = 2 * 1024 * 1024
+		peer.getOutputStream().write(ByteBuffer.allocate(4).putInt(size).array())
+		assertThrows(IOException::class.java) { connection.readPacket() }
+
+		accepted = true
+		thread { peer.getOutputStream().write(ByteBuffer.allocate(size).putInt(size).array()) }
+		assertThat(connection.readPacket()).hasLength(size)
+	}
+
+	@Test
+	fun `a stranger that greets like an app and then announces a large packet is closed at once`() {
+		listen(limit = 60.seconds)
+		val stranger = connect()
+
+		stranger.getOutputStream().write("JDWP-Handshake".toByteArray() + ByteBuffer.allocate(4).putInt(2 * 1024 * 1024).array())
+
+		stranger.assertClosed()
+		assertThat(cutOff).isEmpty()
 	}
 
 	private fun listen(

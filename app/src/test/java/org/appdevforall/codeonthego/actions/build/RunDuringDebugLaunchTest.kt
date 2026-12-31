@@ -11,6 +11,7 @@ import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
@@ -18,8 +19,10 @@ import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.FakeBuildService
+import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
+import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildStatus
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -68,5 +71,16 @@ class RunDuringDebugLaunchTest {
 		}
 
 		verify(exactly = 2) { activity.flashError(R.string.debug_err_launch_running) }
+	}
+
+	@Test
+	fun `the Quick Build button is refused while a debug launch runs`() {
+		mockkObject(QuickBuildGraphWarmUp.INSTANCE)
+		every { QuickBuildGraphWarmUp.INSTANCE.sessionManagerOrNull } returns
+			mockk { every { status } returns MutableStateFlow<QuickBuildStatus>(QuickBuildStatus.UpToDate(3L, 900L)) }
+
+		runBlocking { QuickBuildAction(ApplicationProvider.getApplicationContext(), 0).execAction(data) }
+
+		verify(exactly = 1) { activity.flashError(R.string.debug_err_launch_running) }
 	}
 }

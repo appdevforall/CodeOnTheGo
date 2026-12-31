@@ -76,7 +76,7 @@ internal class JDWPListenerThread(
 			}
 		val accepted = AtomicBoolean()
 		try {
-			val connection = JdwpConnection(socket) { if (accepted.get()) onCommand() }
+			val connection = JdwpConnection(socket, accepted::get) { if (accepted.get()) onCommand() }
 			connection.handshake()
 			val vm = createVm(connection)
 			onConnect(vm, StartGateRelease.codes(vm)) { cutOff.cancel().also(accepted::set) }

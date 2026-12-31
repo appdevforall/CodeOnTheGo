@@ -61,6 +61,9 @@ class DebugSession(
 		val end: Duration = 5.seconds,
 		// From the activity start.
 		val connect: Duration = 30.seconds,
+		// From the attach. An app that dies in one of its own providers while CoGo waits for the runtime's is
+		// started again by Android, without the debugger. After this time its providers are up.
+		val hold: Duration = 3.seconds,
 	)
 
 	/** What the launched app is told: the debugger's port, and the code by which its VM is known. */
@@ -227,6 +230,9 @@ class DebugSession(
 	// thread: it blocks.
 	private fun holdProcess() {
 		thread(isDaemon = true, name = "cotg-debug-keepalive") {
+			Thread.sleep(timeouts.hold.inWholeMilliseconds)
+			// To hold an app that is gone would start it.
+			if (state != State.ATTACHED) return@thread
 			val hold =
 				runCatching { checkNotNull(app.hold()) { "No provider client" } }
 					.onFailure { log.warn("Cannot hold the app's process; Android may freeze it while it is paused", it) }

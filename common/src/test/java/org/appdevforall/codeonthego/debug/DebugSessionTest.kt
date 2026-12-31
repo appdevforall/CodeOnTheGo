@@ -45,7 +45,8 @@ class DebugSessionTest {
 		override fun hold(): AutoCloseable? = hold.invoke()?.also { holds += it }
 	}
 
-	private val fast = DebugSession.Timeouts(oldVm = 300.milliseconds, end = 300.milliseconds, connect = 300.milliseconds)
+	private val fast =
+		DebugSession.Timeouts(oldVm = 300.milliseconds, end = 300.milliseconds, connect = 300.milliseconds, hold = 200.milliseconds)
 
 	/** The app of a normal launch: it asks for the port as it starts, and its VM connects. */
 	private fun asksAndConnects(session: DebugSession) {
@@ -270,22 +271,37 @@ class DebugSessionTest {
 
 	@Test
 	fun `a hold that comes after the session ended is let go at once`() {
+		val asked = CountDownLatch(1)
 		val gate = CountDownLatch(1)
 		val hold = FakeHold()
 		val session =
 			session(
 				FakeApp(hold = {
+					asked.countDown()
 					gate.await(5, TimeUnit.SECONDS)
 					hold
 				}),
 			)
 
 		launch(session)
+		assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue()
 		session.end()
 		gate.countDown()
 
 		waitFor { hold.closed.takeIf { it > 0 } }
 		assertThat(hold.closed).isEqualTo(1)
+	}
+
+	@Test
+	fun `an app that dies right after it attached is not held, or Android would start it again`() {
+		val app = FakeApp()
+		val session = session(app)
+
+		launch(session)
+		session.onVmDisconnected()
+
+		Thread.sleep(500)
+		assertThat(app.holds).isEmpty()
 	}
 
 	private fun <T : Any> waitFor(read: () -> T?): T {
