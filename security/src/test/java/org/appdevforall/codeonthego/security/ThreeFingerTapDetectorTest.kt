@@ -164,6 +164,8 @@ class ThreeFingerTapDetectorTest {
 
 		takenAfter(downTime = 0, drift = GestureDetectorHelper.MAX_TAKEN_TAP_DRIFT_DP + 1f)
 		takenAfter(downTime = 1_000, drift = 200f)
+		// Where an itel A667L takes the touch for its three-finger screenshot.
+		takenAfter(downTime = 1_500, drift = 10f)
 		assertThat(detections).isEqualTo(0)
 
 		takenAfter(downTime = 2_000, drift = GestureDetectorHelper.MAX_TAKEN_TAP_DRIFT_DP - 1f)

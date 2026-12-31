@@ -47,8 +47,9 @@ object GestureDetectorHelper {
 	const val MAX_TAP_DURATION_MS = 600L
 	const val MAX_TAP_DRIFT_DP = 50f
 
-	// A tap that the phone takes away: twice Android's own touch slop, so a swipe well under way is no tap.
-	const val MAX_TAKEN_TAP_DRIFT_DP = 16f
+	// A tap that the phone takes away: Android's own touch slop. An itel A667L waits for its three-finger
+	// screenshot swipe and takes the touch 10 dp into it, which is no tap.
+	const val MAX_TAKEN_TAP_DRIFT_DP = 8f
 
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
