@@ -31,16 +31,6 @@ object JdwpOptions {
 	val DEFAULT_JDWP_TIMEOUT = 0.seconds
 
 	/**
-	 * Options for configuring the JDWP agent in a VM.
-	 */
-	val JDWP_OPTIONS_MAP =
-		mapOf(
-			"suspend" to "n",
-			"server" to "n",
-			"transport" to "dt_socket",
-		)
-
-	/**
 	 * The argument provided to JDI [Connector][com.sun.jdi.connect.Connector] to provide the port to listen at.
 	 */
 	const val CONNECTOR_PORT = "port"
@@ -112,17 +102,5 @@ object JdwpOptions {
 			}
 
 		return port
-	}
-
-	/**
-	 * Create the options string for the JDWP agent.
-	 *
-	 * @param listenPort The port at which the debugger is listening for incoming
-	 * connections.
-	 * @return A comma-separated list of JDWP JVM TI agent options.
-	 */
-	fun createJdwpAgentOptions(listenPort: Int): String {
-		val options = JDWP_OPTIONS_MAP + ("address" to listenPort.toString())
-		return options.map { (key, value) -> "$key=$value" }.joinToString(",")
 	}
 }

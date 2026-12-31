@@ -871,8 +871,6 @@
   <string name="debugger_variable_truncated">Truncado devido ao tamanho</string>
   <!-- Connected to <VM-name> (<VM-version>) -->
   <string name="debugger_state_connected">Conectado a %1$s (%2$s)</string>
-  <string name="debugger_state_not_paired">O app não está pareado. Toque no botão do depurador para iniciar o pareamento do ADB sem fio.</string>
-  <string name="debugger_state_not_connected">O app foi pareado com sucesso. Toque no botão do depurador para compilar e instalar uma versão depurável.</string>
   <string name="debugger_value_unavailable">&lt;indisponível&gt;</string>
   <string name="debugger_value_error">&lt;erro&gt;</string>
   <string name="debugger_variable_value_hint">Valor da variável</string>
@@ -1276,7 +1274,6 @@
   <string name="err_foreground_service_denial">O %1$s não tem permissão para iniciar serviços em primeiro plano (negação de OP_START_FOREGROUND)</string>
   <!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
-  <string name="err_debugger_requires_a11">O depurador requer Android 11 ou superior para funcionar.</string>
   <!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
   <string name="err_profiler_requires_a11">O Profiler requer Android 11 ou superior para funcionar.</string>

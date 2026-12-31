@@ -517,7 +517,6 @@ class DebuggerViewModel : ViewModel() {
 						action = launchIntent.action ?: Intent.ACTION_MAIN,
 						categories = launchIntent.categories ?: setOf(Intent.CATEGORY_LAUNCHER),
 						forceStop = false,
-						debugMode = false,
 					)
 
 				if (!launchSuccessful) {

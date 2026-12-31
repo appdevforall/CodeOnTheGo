@@ -35,7 +35,6 @@ class RestartVmAction(
 			}
 			return
 		}
-		// The session disposes the VM, then arms and ends the app itself, so the restart is one start.
 		DebugLauncher.launch(context, client.debugeePackage)
 	}
 }

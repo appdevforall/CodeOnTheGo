@@ -1108,8 +1108,6 @@
 
 	<!-- Connected to <VM-name> (<VM-version>) -->
 	<string name="debugger_state_connected">Connected to %1$s (%2$s)</string>
-	<string name="debugger_state_not_paired">The app is not paired. Tap the debugger button to start wireless ADB pairing.</string>
-	<string name="debugger_state_not_connected">The app is successfully paired. Tap the debugger button to build and install a debuggable version.</string>
 	<string name="debugger_state_detached">Tap the debugger button&#160;^1 to build, install and debug your app. The earliest line a breakpoint can stop at is the first line of your app\'s Application.onCreate.</string>
 
 	<string name="debugger_value_unavailable">&lt;unavailable&gt;</string>
@@ -1614,7 +1612,6 @@
 
 	<!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
-	<string name="err_debugger_requires_a11">The debugger requires Android 11 or higher to work.</string>
 	<!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
 	<string name="err_profiler_requires_a11">The profiler requires Android 11 or higher to work.</string>

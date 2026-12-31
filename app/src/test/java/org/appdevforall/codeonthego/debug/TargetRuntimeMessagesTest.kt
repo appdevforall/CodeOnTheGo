@@ -5,7 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PermissionInfo
+import android.content.pm.ProviderInfo
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
@@ -80,6 +83,40 @@ class TargetRuntimeMessagesTest {
 
 		@Suppress("DEPRECATION")
 		assertThat(permission.protectionLevel).isEqualTo(PermissionInfo.PROTECTION_SIGNATURE)
+	}
+
+	@Test
+	fun `an app that claims the authority of another app's runtime is not that app`() {
+		install("com.stranger", authority = "$PACKAGE.cotg-target-runtime")
+		assertThat(InstalledApp(app, PACKAGE).uid()).isNull()
+
+		install("com.example.other", authority = "com.example.other.cotg-target-runtime")
+		assertThat(InstalledApp(app, "com.example.other").uid()).isEqualTo(LAUNCHED_UID)
+	}
+
+	private fun install(
+		name: String,
+		authority: String,
+	) {
+		val appInfo =
+			ApplicationInfo().apply {
+				packageName = name
+				uid = LAUNCHED_UID
+			}
+		val runtime =
+			ProviderInfo().apply {
+				packageName = name
+				this.name = "$name.Runtime"
+				this.authority = authority
+				applicationInfo = appInfo
+			}
+		shadowOf(app.packageManager).installPackage(
+			PackageInfo().apply {
+				packageName = name
+				applicationInfo = appInfo
+				providers = arrayOf(runtime)
+			},
+		)
 	}
 
 	private fun hasReceiver() = shadowOf(app).hasReceiverForIntent(Intent(ACTION_DEBUG_PORT))

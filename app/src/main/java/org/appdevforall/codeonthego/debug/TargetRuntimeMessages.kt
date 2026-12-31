@@ -112,9 +112,11 @@ internal class InstalledApp(
 	/** The target runtime's provider; the suffix must match its `TargetRuntimeInstaller`. */
 	private val authority = "$packageName.cotg-target-runtime"
 
+	// Any app can claim an authority that is free: one that is not this package's is no runtime of it.
 	override fun uid(): Int? =
 		context.packageManager
 			.resolveContentProvider(authority, 0)
+			?.takeIf { it.packageName == packageName }
 			?.applicationInfo
 			?.uid
 
