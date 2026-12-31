@@ -74,11 +74,19 @@ class TargetRuntimeMessagesTest {
 		answerFrom(ide, LAUNCHED_UID + 1, stranger)
 		SystemClock.sleep(1_000)
 
-		// One ping is enough for commands that come together.
-		repeat(100) { TargetRuntimeMessages.wakeApp() }
+		TargetRuntimeMessages.wakeApp()
+		await { launched.pings.get() == 1 }
 
-		await { launched.pings.get() > 0 }
+		// One ping is enough for commands that come together.
+		repeat(20) {
+			TargetRuntimeMessages.wakeApp()
+			Thread.sleep(5)
+		}
 		assertThat(launched.pings.get()).isEqualTo(1)
+
+		SystemClock.sleep(1_000)
+		TargetRuntimeMessages.wakeApp()
+		await { launched.pings.get() == 2 }
 		assertThat(stranger.pings.get()).isEqualTo(0)
 		done.complete(Unit)
 	}
