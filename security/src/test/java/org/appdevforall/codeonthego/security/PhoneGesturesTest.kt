@@ -41,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
 import java.time.Duration
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -89,9 +90,10 @@ class PhoneGesturesTest {
 		taken: Boolean,
 		fingers: Int = 3,
 		upTime: Long = 1_000,
+		first: Pair<Float, Float> = 100f to 300f,
 	) {
 		val down = upTime - 50
-		val points = List(fingers) { 100f * (it + 1) to 300f }
+		val points = listOf(first) + List(fingers - 1) { 100f * (it + 2) to 300f }
 		dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, down, down, points.take(1)))
 		for (i in 1 until fingers) {
 			dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 5 * i, points.take(i + 1), actionIndex = i))
@@ -247,6 +249,24 @@ class PhoneGesturesTest {
 		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_test_not_seen))
 		assertThat(page.text(R.id.test_box)).isNotNull()
 		assertThat(state.threeFingerTap).isEqualTo(SecurityPreferences.TAP_NOT_SEEN)
+	}
+
+	@Test
+	@Config(qualifiers = "w411dp-h891dp")
+	fun `a finger of the test that lands on a button does not press it`() {
+		val page = page()
+		page.press(R.id.primary)
+		page.tap(taken = false, fingers = 2)
+		val button = page.findViewById<View>(R.id.secondary)
+		val corner = IntArray(2).also(button::getLocationInWindow)
+		val onButton = corner[0] + button.width / 2f to corner[1] + button.height / 2f
+		page.tap(taken = false, fingers = 1, upTime = 3_000, first = onButton)
+		check(page.text(R.id.step) != null) { "one finger does not press the button, so the test proves nothing" }
+		page.onBackPressedDispatcher.onBackPressed()
+		page.tap(taken = false, fingers = 2, upTime = 5_000)
+
+		page.tap(taken = false, fingers = 2, upTime = 7_000, first = onButton)
+		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_test_title))
 	}
 
 	@Test

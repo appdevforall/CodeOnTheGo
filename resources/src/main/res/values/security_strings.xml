@@ -185,7 +185,8 @@
 	<string name="phone_gestures_test_failed_again">A three-finger gesture is still on.</string>
 	<string name="phone_gestures_test_passed">Finished. The phone\'s three-finger gestures cannot trigger Instant Hide now.</string>
 	<string name="phone_gestures_test_passed_text">If you turn on a three-finger gesture later, do this test again.</string>
-	<string name="phone_gestures_test_not_seen">Code on the Go did not see three fingers. Try again with a short tap.</string>
+	<string name="phone_gestures_test_not_seen">The test did not work. Tap the box with three fingers at the same time, then lift the
+		fingers.</string>
 	<string name="phone_gestures_steps_again">Show the steps again</string>
 	<string name="phone_gestures_done">Done</string>
 

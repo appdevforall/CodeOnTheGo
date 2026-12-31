@@ -342,7 +342,14 @@ class PhoneGesturesActivity :
 			show()
 			findViewById<View>(R.id.scroll).scrollTo(0, 0)
 		}
-		return super.dispatchTouchEvent(event)
+		if (mostFingers < 2) return super.dispatchTouchEvent(event)
+		// One of the fingers can land on a button, and must not press it.
+		if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
+			val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+			super.dispatchTouchEvent(cancel)
+			cancel.recycle()
+		}
+		return true
 	}
 
 	companion object {
