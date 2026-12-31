@@ -30,3 +30,6 @@ jobs:
 
       - name: Check the vendored requery and SQLite
         run: subprojects/sqlite-android/vendor.sh --check "$RUNNER_TEMP/requery.tar.gz" "$RUNNER_TEMP/sqlite.zip"
+
+      - name: Test the parse tree patch on the host (ADFA-7867)
+        run: subprojects/sqlite-android/test.sh

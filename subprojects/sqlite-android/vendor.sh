@@ -60,6 +60,10 @@ for p in "$HERE"/patches/*.patch; do
 	patch -d "$SRC/requery" -p1 --quiet --no-backup-if-mismatch <"$p"
 	PATCHES="$PATCHES ${p##*/}"
 done
+for p in "$HERE"/patches/sqlite/*.patch; do  # and to SQLite's own files (ADFA-7867)
+	patch -d "$SRC/sqlite" -p1 --quiet --no-backup-if-mismatch <"$p"
+	PATCHES="$PATCHES sqlite/${p##*/}"
+done
 
 # What the build uses, and where it goes: upstream/ for the sources, the resources for the notices.
 # The Java and JNI glue come from requery; its own SQLite download is replaced by SQLITE_VERSION.
@@ -100,7 +104,7 @@ if $CHECK; then
 	done)
 	[ -z "$extra" ] || { echo "upstream/sqlite has files the SQLite amalgamation does not: $extra" >&2; exit 1; }
 	for f in sqlite3.c sqlite3.h sqlite3ext.h; do
-		cmp -s "$SRC/sqlite/$f" "$HERE/upstream/sqlite/$f" || { echo "upstream/sqlite/$f is not SQLite $SQLITE_VERSION" >&2; exit 1; }
+		cmp -s "$SRC/sqlite/$f" "$HERE/upstream/sqlite/$f" || { echo "upstream/sqlite/$f is not SQLite $SQLITE_VERSION with any patches/sqlite/ applied" >&2; exit 1; }
 	done
 	extra=$(cd "$HERE/upstream/aosp" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
 		case " $AOSP_SOURCES " in *" $f "*) ;; *) echo "$f" ;; esac
