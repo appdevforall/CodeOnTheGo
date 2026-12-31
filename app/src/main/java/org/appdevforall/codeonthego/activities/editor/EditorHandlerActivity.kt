@@ -752,7 +752,8 @@ open class EditorHandlerActivity :
 				val lastKnownTimestamp = fileTimestamps[file.absolutePath] ?: 0L
 				val currentTimestamp = file.lastModified()
 
-				if (currentTimestamp > lastKnownTimestamp || force) {
+				// Not only newer: a restored copy can keep its older time (cp -p, tar).
+				if (currentTimestamp != lastKnownTimestamp || force) {
 					if (file.isTooLargeForEditor()) {
 						withContext(Dispatchers.Main) {
 							val editorView = getEditorForFile(file) ?: return@withContext

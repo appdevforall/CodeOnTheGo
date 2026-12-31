@@ -100,6 +100,17 @@ class EditorReloadOnResumeTest {
 		assertThat(view.editor!!.text.toString()).isEqualTo("new")
 	}
 
+	@Test
+	fun `a file replaced by an older copy is loaded again`() {
+		val file = tempFolder.newFile("Main.java").apply { writeText("new") }
+		val view = open(file)
+		changeOnDisk(file, "restored", minutes = -1)
+
+		checkForExternalChanges()
+
+		assertThat(view.editor!!.text.toString()).isEqualTo("restored")
+	}
+
 	/** Opens [file] the way a stop at a breakpoint does, and waits until its text is there. */
 	private fun open(file: File): CodeEditorView {
 		assertThat(activity.openFileAndGetIndex(file, null)).isEqualTo(0)
@@ -133,10 +144,11 @@ class EditorReloadOnResumeTest {
 	private fun changeOnDisk(
 		file: File,
 		text: String,
+		minutes: Long = 1,
 	) {
 		val before = file.lastModified()
 		file.writeText(text)
-		check(file.setLastModified(before + TimeUnit.MINUTES.toMillis(1)))
+		check(file.setLastModified(before + TimeUnit.MINUTES.toMillis(minutes)))
 	}
 
 	private fun setBindingView(
