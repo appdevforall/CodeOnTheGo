@@ -203,18 +203,23 @@ class ContentArrayRewriterTest {
 		return writer.toByteArray()
 	}
 
-	private val compiled by lazy {
+	private fun real(vararg names: String): List<JavaSource> {
 		val engine = "org.appdevforall.sqlitedebugger.engine"
 		val sources = FileProvider.projectRoot().resolve("subprojects/sqlite-debugger/src/main/java/${engine.replace('.', '/')}").toFile()
-		val real =
-			listOf("RoomArrays", "RoomArrayPlan", "ContentArrays").map {
-				JavaSource("$engine.$it", sources.resolve("$it.java").readText())
-			}
-		Compiler.compile(android + real + harness + providers)
+		return names.map { JavaSource("$engine.$it", sources.resolve("$it.java").readText()) }
 	}
 
-	private fun loader(readerFlags: Int): ClassLoader {
-		val all = compiled.mapValues { (name, bytes) -> if (name.startsWith("x/")) rewrite(bytes, readerFlags) else bytes }
+	private val engine by lazy { android + real("RoomArrays", "RoomArrayPlan", "ContentArrays") + harness }
+
+	private val compiled by lazy {
+		Compiler.compile(engine + providers)
+	}
+
+	private fun loader(
+		readerFlags: Int,
+		more: Map<String, ByteArray>,
+	): ClassLoader {
+		val all = (compiled + more).mapValues { (name, bytes) -> if (name.startsWith("x/")) rewrite(bytes, readerFlags) else bytes }
 		return object : URLClassLoader(arrayOf(TestJars.androidJar.toURI().toURL()), javaClass.classLoader) {
 			override fun findClass(name: String): Class<*> {
 				val bytes = all[name.replace('.', '/')] ?: return super.findClass(name)
@@ -225,8 +230,9 @@ class ContentArrayRewriterTest {
 
 	private inner class Run(
 		readerFlags: Int,
+		more: Map<String, ByteArray> = emptyMap(),
 	) {
-		private val loader = loader(readerFlags)
+		private val loader = loader(readerFlags, more)
 		private val harness = loader.loadClass("org.appdevforall.sqlitedebugger.engine.Harness")
 
 		fun arm(on: Boolean) = harness.getMethod("arm", Boolean::class.java).invoke(null, on)
@@ -279,6 +285,22 @@ class ContentArrayRewriterTest {
 			}
 			assertThat(call("Own", "insert", "a", "fail").second).isEqualTo(1)
 		}
+
+	@Test
+	fun `a class without frames can be of any version`() {
+		val source = provider("Old", "public int bulkInsert(Uri u, ContentValues[] vs) { insert(u, vs[0]); return 1; }")
+		for (version in listOf(49, 50, 52)) {
+			val bytes = Compiler.compile(engine + source).getValue("x/Old")
+			bytes[7] = version.toByte()
+			for (flags in listOf(0, ClassReader.EXPAND_FRAMES)) {
+				Run(flags, mapOf("x/Old" to bytes)).apply {
+					arm(true)
+					assertThat(call("Old", "insert", "a", "b")).isEqualTo(listOf("a 0 of 2") to 1)
+					assertThat(call("Old", "insert", "fail").second).isEqualTo("fail")
+				}
+			}
+		}
+	}
 
 	@Test
 	fun `without breakpoints there is no array, and the results are the same`() =

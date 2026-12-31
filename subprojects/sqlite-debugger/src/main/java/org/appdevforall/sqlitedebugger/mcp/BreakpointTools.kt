@@ -208,8 +208,8 @@ class BreakpointTools(
 					"(from 0; null if not known), columns, and rows, how many of its items " +
 					"query_statement_array shows, up to ${StatementArray.MAX_ROWS} and about " +
 					"${StatementArray.MAX_BYTES / (1024 * 1024)} MiB. If editable is true, edit_statement_array can change the items not " +
-					"stored yet; edited says that it has, and an index of null then that no item is left, so that the statement " +
-					"does not run. " +
+					"stored yet; edited says that it has. From Room, an index of null then means that no item is left, so " +
+					"that the statement does not run. " +
 					"outcome is null until the statement has run or failed; after resume_statement with " +
 					"stop_after, or at a breakpoint with slower_than_ms, only_if_failed, min_rows or max_rows, it has ran_ms, " +
 					"error (the exception the app is about to get, or null) " +

@@ -975,8 +975,11 @@ class StatementBreakpoints(
 		val run = running[sqlite3]
 		val match = if (run == null) start.later.firstOrNull { it.breakpoint.accepts(outcome, ranMs) && isOn(it) } else null
 		if (run == null && match == null) return null
+		val statement = run?.statement ?: start.statement
 		val ended =
-			(run?.statement ?: start.statement).copy(
+			statement.copy(
+				// The provider has it by now as the user edited it before the statement ran.
+				array = if (statement.array?.origin?.columns != null) arrayFor(statement.sql) else statement.array,
 				transaction = transactionOf(sqlite3),
 				outcome = outcome,
 				ranMs = ranMs,

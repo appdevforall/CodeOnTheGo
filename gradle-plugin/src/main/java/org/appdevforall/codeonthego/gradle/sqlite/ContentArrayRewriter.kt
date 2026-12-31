@@ -67,9 +67,9 @@ object ContentArrayRewriter {
 		object : ClassNode(Opcodes.ASM9) {
 			override fun visitEnd() {
 				super.visitEnd()
-				// Frames of one class are all of the kind that the reader of the class gives.
-				val expanded = methods.any { m -> m.instructions.any { it is FrameNode && it.type == Opcodes.F_NEW } }
-				methods.forEach { rewrite(it, if (expanded) Opcodes.F_NEW else Opcodes.F_FULL) }
+				// Frames of one class must be of one kind. Only F_NEW can be alone in a class of any version.
+				val compressed = methods.any { m -> m.instructions.any { it is FrameNode && it.type != Opcodes.F_NEW } }
+				methods.forEach { rewrite(it, if (compressed) Opcodes.F_FULL else Opcodes.F_NEW) }
 				if (superName == PROVIDER) {
 					addOverride(this, "bulkInsert", BULK_INSERT, "insertAll", null)
 					addOverride(this, "applyBatch", APPLY_BATCH, "applyAll", "android/content/OperationApplicationException")

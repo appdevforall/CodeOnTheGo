@@ -1807,6 +1807,36 @@ class StatementBreakpointsTest {
 	}
 
 	@Test(timeout = 20_000)
+	fun theArrayOfAContentProviderIsReadAgainOnceTheStatementRan() {
+		val origin = StatementArray.Origin("bulkInsert", listOf("name"))
+		val arrays =
+			List(2) { n ->
+				val rows = List(2 + n) { StatementArray.Row(it, listOf("$n"), it + 1) }
+				val store = { array: StatementArray, ran: Boolean -> applied += array.remaining(ran).map { it.values } to ran }
+				StatementArray(rows.size, 0, rows, store = store, origin = origin)
+			}
+		val reads = arrays.iterator()
+		val breakpoints = StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { reads.next() })
+		breakpoints.add(Regex("foo"))
+		val app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		val id = breakpoints.awaitPause().id
+		val edited = breakpoints.editArray(id, arrays[0], ran = false, rows("b", "c"))!!
+		assertThat(edited.args).containsExactly("a")
+		breakpoints.resume(id, stopAfter = true)
+		assertThat(breakpoints.awaitPause().array).isSameInstanceAs(arrays[1])
+		breakpoints.resume(id)
+		app.join()
+		assertThat(applied).hasSize(1)
+	}
+
+	@Test
+	fun aStatementAfterTheLastItemOfAnEditedArrayOfAContentProviderRuns() {
+		val origin = StatementArray.Origin("bulkInsert", listOf("name"))
+		assertThat(StatementArray(1, null, emptyList(), edited = true).skips).isTrue()
+		assertThat(StatementArray(1, null, emptyList(), edited = true, origin = origin).skips).isFalse()
+	}
+
+	@Test(timeout = 20_000)
 	fun aStatementWithoutARowLeftDoesNotRun() {
 		val array = editable("a")
 		val breakpoints = StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { array })

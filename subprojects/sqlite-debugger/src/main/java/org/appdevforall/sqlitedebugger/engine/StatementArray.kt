@@ -48,7 +48,7 @@ class StatementArray(
 	fun hasGiven(ran: Boolean) = ran || origin.columns != null
 
 	/** No row is left for a statement that has not run, so it does not. */
-	val skips get() = edited && index == null
+	val skips get() = edited && index == null && origin.columns == null
 
 	/** The rows not stored yet, with that of the paused statement unless the app [hasGiven] it. */
 	fun remaining(ran: Boolean): List<Row> {
