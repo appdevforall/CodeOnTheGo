@@ -53,7 +53,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.adfa.constants.CONTENT_KEY
@@ -203,7 +203,7 @@ open class EditorHandlerActivity :
 	protected val isOpenedFilesSaved = AtomicBoolean(false)
 
 	// Main thread only.
-	private var tabRestore: Job? = null
+	private val tabRestores = mutableListOf<Job>()
 
 	private val fileTimestamps = ConcurrentHashMap<String, Long>()
 
@@ -845,8 +845,21 @@ open class EditorHandlerActivity :
 		super.onStart()
 		reloadChangedPluginLanguages()
 
+		restoreSavedTabs()
+		syncPluginUiFontSize()
+	}
+
+	/** Reopens the saved file and plugin tabs; [awaitTabRestore] waits for both. */
+	@VisibleForTesting
+	internal fun restoreSavedTabs() {
+		// A restore of an earlier onStart can still run, so it stays in the list.
+		tabRestores.removeAll { it.isCompleted }
+		tabRestores += restoreOpenedFiles()
+		tabRestores += restoreOpenedPluginTabs()
+	}
+
+	private fun restoreOpenedFiles() =
 		lifecycleScope.launch {
-			tabRestore = coroutineContext.job
 			try {
 				val prefs = (application as BaseApplication).prefManager
 				val jsonCache =
@@ -876,15 +889,11 @@ open class EditorHandlerActivity :
 			}
 		}
 
-		restoreOpenedPluginTabs()
-		syncPluginUiFontSize()
-	}
-
 	/**
 	 * Restores the plugin tabs cached from the previous session, running the
 	 * SharedPreferences IO and Gson decode off the main thread to avoid a startup UI stall.
 	 */
-	private fun restoreOpenedPluginTabs() {
+	private fun restoreOpenedPluginTabs() =
 		lifecycleScope.launch {
 			try {
 				val prefs = (application as BaseApplication).prefManager
@@ -914,11 +923,10 @@ open class EditorHandlerActivity :
 				Log.e("EditorHandlerActivity", "Failed to restore plugin tabs", e)
 			}
 		}
-	}
 
 	/** Waits until the saved tabs are open again, so a file opened next stays selected. */
 	suspend fun awaitTabRestore() {
-		tabRestore?.join()
+		tabRestores.toList().joinAll()
 	}
 
 	private suspend fun onReadOpenedFilesCache(cache: OpenedFilesCache?) {
