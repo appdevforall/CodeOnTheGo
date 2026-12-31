@@ -1,18 +1,23 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.FileManager
 import org.junit.After
 import org.junit.Test
+import org.slf4j.event.Level
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -198,6 +203,70 @@ internal class LiveKtFilePinTest : KtLspTest() {
 			Thread.sleep(POLL_INTERVAL_MILLIS)
 		}
 		return false
+	}
+
+	@Test
+	fun `a refresh that fails when the pin is released is logged, not thrown, and the next request recovers`() {
+		val path = openDocument()
+		runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+		val logged = ConcurrentLinkedQueue<String>()
+		val uncaught = ConcurrentLinkedQueue<Throwable>()
+		val sink =
+			IdeLogRouter.ExternalSink { level, _, message, _ ->
+				if (level == Level.ERROR && "Failed to refresh" in message) logged += message
+			}
+		val previous = Thread.getDefaultUncaughtExceptionHandler()
+		Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
+		IdeLogRouter.addSink(sink)
+		try {
+			val jobsBefore = env.indexJob.children.toSet()
+			env.ktSymbolIndex.withLiveKtFile(path) {
+				bumpVersion(path, 2, "$content\n// edited")
+				runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+				env.ktSymbolIndex.incrementalDocument(path)!!.reparseOverride =
+					{ ReparseOutcome.Failed("forced by test", null) }
+				env.ktSymbolIndex.beforeParsedDocumentPublished = {
+					env.ktSymbolIndex.beforeParsedDocumentPublished = null
+					error("forced by test")
+				}
+			}
+
+			// A job reports an uncaught exception before it completes, so both outcomes are final here.
+			val refresh =
+				env.indexJob.children
+					.filter { it !in jobsBefore }
+					.toList()
+			runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(REFRESH_TIMEOUT_SECONDS)) { refresh.joinAll() } }
+			assertThat(uncaught).isEmpty()
+			assertThat(logged).hasSize(1)
+		} finally {
+			IdeLogRouter.removeSink(sink)
+			Thread.setDefaultUncaughtExceptionHandler(previous)
+			env.ktSymbolIndex.beforeParsedDocumentPublished = null
+		}
+
+		val text = env.ktSymbolIndex.withLiveKtFile(path) { live -> live.read { it.text } }
+		assertThat(text).isEqualTo("$content\n// edited")
+	}
+
+	@OptIn(UnpinnedKtFileAccess::class, ResolutionSideKtFileAccess::class)
+	@Test
+	fun `after a failed refresh the non-blocking doors miss instead of throwing`() {
+		val path = openDocument()
+		runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+		bumpVersion(path, 2, "$content\n// edited")
+		env.ktSymbolIndex.incrementalDocument(path)!!.reparseOverride =
+			{ ReparseOutcome.Failed("forced by test", null) }
+		env.ktSymbolIndex.beforeParsedDocumentPublished = { error("forced by test") }
+		try {
+			val refresh = runCatching { runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) } }
+			assertThat(refresh.isFailure).isTrue()
+
+			assertThat(env.ktSymbolIndex.peekLiveKtFile(path)).isNull()
+			assertThat(env.project.read { env.ktSymbolIndex.getKtFile(path)?.text }).isEqualTo(content)
+		} finally {
+			env.ktSymbolIndex.beforeParsedDocumentPublished = null
+		}
 	}
 
 	@Test
