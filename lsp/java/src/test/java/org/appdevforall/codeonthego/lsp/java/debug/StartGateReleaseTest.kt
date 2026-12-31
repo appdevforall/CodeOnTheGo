@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.ClassNotPreparedException
 import com.sun.jdi.ClassType
 import com.sun.jdi.Field
 import com.sun.jdi.LongValue
@@ -50,7 +51,7 @@ class StartGateReleaseTest {
 	}
 
 	@Test
-	fun `the codes of every loaded copy are read, and a VM with none or gone has none`() {
+	fun `the codes of every copy that can be read are found, and a VM with none or gone has none`() {
 		fun gate(code: Long): ReferenceType {
 			val field = JdiFake.of<Field>()
 			val value = JdiFake.of<LongValue> { name, _ -> if (name == "value") code else null }
@@ -65,7 +66,11 @@ class StartGateReleaseTest {
 		}
 		val gone = JdiFake.of<VirtualMachine> { _, _ -> throw VMDisconnectedException() }
 
+		// Quick Build can load a copy that is not prepared yet.
+		val failing = JdiFake.of<ClassType> { name, _ -> if (name == "fieldByName") throw ClassNotPreparedException() else null }.proxy
+
 		assertThat(StartGateRelease.codes(vmWith(gate(0), gate(-42)).proxy)).containsExactly(0L, -42L)
+		assertThat(StartGateRelease.codes(vmWith(failing, gate(-42)).proxy)).containsExactly(-42L)
 		assertThat(StartGateRelease.codes(vmWith().proxy)).isEmpty()
 		assertThat(StartGateRelease.codes(gone.proxy)).isEmpty()
 	}

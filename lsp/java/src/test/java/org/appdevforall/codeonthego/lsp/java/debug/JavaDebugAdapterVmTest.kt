@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 import com.google.common.truth.Truth.assertThat
 import com.sun.jdi.ClassType
 import com.sun.jdi.Field
+import com.sun.jdi.IncompatibleThreadStateException
 import com.sun.jdi.LongValue
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
@@ -10,6 +11,8 @@ import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
 import com.sun.jdi.event.BreakpointEvent
 import com.sun.jdi.event.VMDisconnectEvent
+import com.sun.jdi.request.BreakpointRequest
+import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.EventRequestManager
 import com.sun.jdi.request.StepRequest
 import io.mockk.every
@@ -28,6 +31,7 @@ import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.InetAddress
+import java.util.Collections
 import com.sun.jdi.Location as JdiLocation
 
 class JavaDebugAdapterVmTest {
@@ -236,27 +240,53 @@ class JavaDebugAdapterVmTest {
 		verify(exactly = 1) { client.onAttach(any()) }
 	}
 
+	/** A thread that was stopped [stops] times with [frames] Java frames on its stack. */
+	private fun stoppedThread(
+		name: String,
+		stops: Int = 1,
+		frames: Int = 0,
+		onResume: () -> Unit = {},
+	) = JdiFake.of<ThreadReference> { method, _ ->
+		when (method) {
+			"name" -> name
+			"suspendCount" -> stops
+			"frameCount" -> if (stops == 0) throw IncompatibleThreadStateException() else frames
+			"resume" -> onResume()
+			else -> null
+		}
+	}
+
+	private fun wake(
+		threads: List<JdiFake<ThreadReference>>,
+		requests: JdiFake<EventRequestManager> = JdiFake.of(::noRequests),
+	) {
+		val adapter = JavaDebugAdapter()
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				when (name) {
+					"allThreads" -> threads.map { it.proxy }
+					"eventRequestManager" -> requests.proxy
+					else -> null
+				}
+			}
+		val attached = connection(adapter, vm.proxy)
+		adapter.vms += attached
+		adapter.wakeForMessages(attached.client)
+	}
+
+	private fun noRequests(
+		name: String,
+		args: Array<out Any?>,
+	): Any? = if (name.endsWith("Requests")) emptyList<EventRequest>() else null
+
 	@Test
 	fun `only the threads that receive messages go on, however often the app was stopped`() {
-		fun thread(
-			name: String,
-			stops: Int,
-		) = JdiFake.of<ThreadReference> { method, _ ->
-			when (method) {
-				"name" -> name
-				"suspendCount" -> stops
-				else -> null
-			}
-		}
-		val runtime = thread("cotg-debug", stops = 2)
-		val binders = listOf(thread("Binder:4711_1", stops = 1), thread("binder:4711_2", stops = 1), thread("binder:4711_3", stops = 0))
-		val others = listOf(thread("main", stops = 2), thread("cotg-debug-keepalive", stops = 1), thread("my binder: x", stops = 1))
-		val threads = (listOf(runtime) + binders + others).map { it.proxy }
-		val adapter = JavaDebugAdapter()
-		val attached = connection(adapter, JdiFake.of<VirtualMachine> { name, _ -> if (name == "allThreads") threads else null }.proxy)
-		adapter.vms += attached
+		val runtime = stoppedThread("cotg-debug", stops = 2, frames = 5)
+		// Android 9 to 13 name them with a capital B.
+		val binders = listOf(stoppedThread("Binder:4711_1"), stoppedThread("binder:4711_2"), stoppedThread("binder:4711_3", stops = 0))
+		val others = listOf(stoppedThread("main", stops = 2), stoppedThread("cotg-debug-keepalive"), stoppedThread("my binder: x"))
 
-		adapter.wakeForMessages(attached.client)
+		wake(listOf(runtime) + binders + others)
 
 		assertThat(runtime.count("resume")).isEqualTo(2)
 		assertThat(binders.map { it.count("resume") }).containsExactly(1, 1, 0).inOrder()
@@ -264,9 +294,39 @@ class JavaDebugAdapterVmTest {
 	}
 
 	@Test
+	fun `a Binder thread that stopped in a call does not go on, as its code may be the user's`() {
+		val inProvider = stoppedThread("binder:4711_1", frames = 12)
+		val idle = stoppedThread("binder:4711_2")
+
+		wake(listOf(inProvider, idle))
+
+		assertThat(inProvider.count("resume")).isEqualTo(0)
+		assertThat(idle.count("resume")).isEqualTo(1)
+	}
+
+	@Test
+	fun `the breakpoints and steps are off before a thread goes on, or it would be stopped again`() {
+		val order = Collections.synchronizedList(mutableListOf<String>())
+		val breakpoint = JdiFake.of<BreakpointRequest> { name, _ -> if (name == "disable") order.add("breakpoint off") else null }
+		val step = JdiFake.of<StepRequest> { name, _ -> if (name == "disable") order.add("step off") else null }
+		val requests =
+			JdiFake.of<EventRequestManager> { name, args ->
+				when (name) {
+					"breakpointRequests" -> listOf(breakpoint.proxy)
+					"stepRequests" -> listOf(step.proxy)
+					else -> noRequests(name, args)
+				}
+			}
+
+		wake(listOf(stoppedThread("cotg-debug", onResume = { order.add("resume") })), requests)
+
+		assertThat(order).containsExactly("breakpoint off", "step off", "resume").inOrder()
+	}
+
+	@Test
 	fun `ending a paused app resumes nothing, and one that is gone is no error`() {
 		val adapter = JavaDebugAdapter()
-		val vm = JdiFake.of<VirtualMachine>()
+		val vm = JdiFake.of<VirtualMachine> { name, _ -> if (name == "exit") adapter.vms.clear() else null }
 		val attached = connection(adapter, vm.proxy)
 		adapter.vms += attached
 
@@ -275,12 +335,44 @@ class JavaDebugAdapterVmTest {
 		assertThat(vm.count("exit")).isEqualTo(1)
 		assertThat(vm.count("resume") + vm.count("dispose")).isEqualTo(0)
 
-		adapter.vms.clear()
-		val gone = JdiFake.of<VirtualMachine> { name, _ -> if (name == "exit") throw VMDisconnectedException() else null }
+		val gone =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				if (name == "exit") {
+					adapter.vms.clear()
+					throw VMDisconnectedException()
+				}
+				null
+			}
 		val last = connection(adapter, gone.proxy)
 		adapter.vms += last
 		adapter.endClient(last.client)
 		assertThat(gone.count("exit")).isEqualTo(1)
+	}
+
+	@Test
+	fun `ending an app waits until its VM is unlisted, or the next one is refused as a second`() {
+		val client = clientOf()
+		val adapter = adapterWith(client)
+		lateinit var old: VmConnection
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				if (name == "exit") {
+					// The disconnect event comes a little later, on the event thread.
+					Thread {
+						Thread.sleep(200)
+						adapter.vms.remove(old)
+					}.start()
+				}
+				null
+			}
+		old = connection(adapter, vm.proxy)
+		adapter.vms += old
+
+		adapter.endClient(old.client)
+		val next = quietVm()
+		adapter.onConnectedToVm(next.proxy)
+
+		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
 	}
 
 	/** A client that expects only a VM that holds [code], or any VM without one. */

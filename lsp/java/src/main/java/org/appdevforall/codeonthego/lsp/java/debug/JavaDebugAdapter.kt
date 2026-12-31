@@ -5,6 +5,7 @@ import android.system.OsConstants
 import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
+import com.sun.jdi.IncompatibleThreadStateException
 import com.sun.jdi.Location
 import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ThreadReference
@@ -58,6 +59,7 @@ import org.slf4j.LoggerFactory
 import java.net.SocketException
 import java.nio.file.Paths
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.time.Duration.Companion.seconds
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent as LspStepEvent
 
 /**
@@ -111,6 +113,9 @@ internal class JavaDebugAdapter :
 		 * caller's, and a pathological one would otherwise hold the UI.
 		 */
 		private const val MAX_INLINE_STEPS = 64
+
+		/** How long a VM that has ended may take to leave the list; its event takes milliseconds. */
+		private val UNLIST_TIMEOUT = 2.seconds
 
 		/** Key for the silent-step budget carried on a continuation [StepRequest]. */
 		private const val INLINE_STEP_BUDGET = "inlineStepBudget"
@@ -356,21 +361,34 @@ internal class JavaDebugAdapter :
 	override fun wakeForMessages(client: RemoteClient) {
 		val vm = vms.firstOrNull { it.client === client }?.vm ?: return
 		try {
-			for (thread in vm.allThreads()) {
-				if (!receivesMessages(thread.name())) continue
-				// Each stop adds one to the count, and the thread goes on at zero.
-				repeat(thread.suspendCount()) { thread.resume() }
-			}
-		} catch (e: ObjectCollectedException) {
-			logger.debug("A thread of VM '{}' ended meanwhile", client.name, e)
+			// An event would stop the woken threads again.
+			val requests = vm.eventRequestManager()
+			(requests.breakpointRequests() + requests.stepRequests() + requests.classPrepareRequests()).forEach { it.disable() }
+			val woken = vm.allThreads().count(::wakeIfReceiver)
+			logger.debug("Woke {} thread(s) of VM '{}' for its messages", woken, client.name)
 		} catch (e: VMDisconnectedException) {
 			logger.debug("VM '{}' already disconnected", client.name, e)
 		}
 	}
 
+	private fun wakeIfReceiver(thread: ThreadReference): Boolean =
+		try {
+			// Each stop adds one to the count, and the thread goes on at zero.
+			val stops = thread.suspendCount()
+			(stops > 0 && receivesMessages(thread)).also { if (it) repeat(stops) { thread.resume() } }
+		} catch (e: ObjectCollectedException) {
+			false // It ended meanwhile.
+		} catch (e: IncompatibleThreadStateException) {
+			false // Somebody resumed it meanwhile.
+		}
+
 	// Android delivers a message on a Binder thread, which hands it to the target runtime's own thread
-	// (the name is a contract with its TargetRuntimeInstaller).
-	private fun receivesMessages(threadName: String) = threadName == "cotg-debug" || threadName.startsWith("binder:", ignoreCase = true)
+	// (the name is a contract with its TargetRuntimeInstaller). A Binder thread that has frames is in a
+	// call, maybe one to the app's own service or provider, and that code must not go on.
+	private fun receivesMessages(thread: ThreadReference): Boolean {
+		val name = thread.name()
+		return name == "cotg-debug" || (name.startsWith("binder:", ignoreCase = true) && thread.frameCount() == 0)
+	}
 
 	override fun endClient(client: RemoteClient) {
 		val vm = vms.firstOrNull { it.client === client } ?: return
@@ -379,6 +397,9 @@ internal class JavaDebugAdapter :
 		} catch (e: VMDisconnectedException) {
 			logger.debug("VM '{}' already disconnected", client.name, e)
 		}
+		// Its disconnect event unlists it, and the next VM is refused until then.
+		val deadline = System.nanoTime() + UNLIST_TIMEOUT.inWholeNanoseconds
+		while (vms.any { it === vm } && System.nanoTime() < deadline) Thread.sleep(10)
 	}
 
 	override fun disposeClient(client: RemoteClient) {
