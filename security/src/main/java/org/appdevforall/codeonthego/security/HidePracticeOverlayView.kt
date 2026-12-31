@@ -126,6 +126,9 @@ class HidePracticeOverlayView
 			)
 		}
 
+		/** Whether this phone took the first step's tap away for a gesture of its own; see [PhoneGestures]. */
+		val phoneTookTap: Boolean get() = tapDetector.taken
+
 		/**
 		 * Resets to step one and arms the detectors. [onRecognized] fires once both gestures are made, and
 		 * [onSuccess] after the final fade.

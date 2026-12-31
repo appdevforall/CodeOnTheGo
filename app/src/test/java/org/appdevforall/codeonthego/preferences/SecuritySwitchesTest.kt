@@ -25,6 +25,7 @@ import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
+import org.appdevforall.codeonthego.security.PhoneGesturesActivity
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -44,7 +45,8 @@ class SecuritySwitchesTest {
 	open class TestApp : BaseApplication()
 
 	// An activity's, as in Settings: turning a switch on starts its rehearsal.
-	private val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+	private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+	private val screen = controller.get()
 	private val context: Context = themed(screen)
 
 	private fun themed(activity: Activity) = ContextThemeWrapper(activity, MaterialR.style.Theme_Material3_DayNight)
@@ -89,6 +91,7 @@ class SecuritySwitchesTest {
 	@After
 	fun tearDown() {
 		SecurityPreferences.instantHideEnabled = false
+		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_NOT_SEEN
 	}
 
 	@Test
@@ -116,6 +119,31 @@ class SecuritySwitchesTest {
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(switch.isChecked).isTrue()
 		assertThat(ShadowDialog.getLatestDialog()).isNull()
+	}
+
+	@Test
+	fun `a rehearsal on a phone that takes three-finger touches turns Instant Hide on, and says what else hides`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_TAKEN
+		turnOn(InstantHide().onCreateView(context))
+
+		endRehearsal(Activity.RESULT_OK)
+
+		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
+		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.phone_gestures_found_message))
+	}
+
+	@Test
+	fun `the row about the phone's gestures says what the last check found, and opens the page`() {
+		val row = PhoneGesturesNotice().onCreateView(context)
+		assertThat(row.summary).isEqualTo(context.getString(R.string.phone_gestures_row_unknown))
+
+		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_LEFT
+		controller.pause().resume()
+		assertThat(row.summary).isEqualTo(context.getString(R.string.phone_gestures_row_leaves))
+
+		row.performClick()
+		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(PhoneGesturesActivity::class.java.name)
 	}
 
 	// As on a phone that keeps three-finger gestures for itself: the rehearsal can only be left with Back.

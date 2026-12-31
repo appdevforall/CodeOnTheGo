@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
@@ -28,6 +29,8 @@ import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -39,6 +42,8 @@ import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.GestureDetectorHelper
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.PhoneGestures
+import org.appdevforall.codeonthego.security.PhoneGesturesActivity
 import org.appdevforall.codeonthego.security.WipePracticeActivity
 import org.appdevforall.codeonthego.security.WiperLink
 import kotlinx.parcelize.Parcelize
@@ -95,6 +100,7 @@ class SecurityWarnings(
 ) : IPreferenceGroup() {
 	init {
 		if (children.isEmpty()) {
+			addPreference(PhoneGesturesNotice())
 			addPreference(DialogsWarning())
 			addPreference(ScreenReaderWarning())
 			addPreference(StoppedAppNotice())
@@ -117,19 +123,73 @@ class DialogsWarning(
 	override fun onCreatePreference(context: Context): Preference = redNotice(context)
 }
 
+/**
+ * Says what this phone's own three-finger gestures do to Instant Hide, as far as the app knows about this phone,
+ * and opens the page that checks the phone and shows how to turn them off. Red unless the last check found
+ * no problem.
+ */
+@Parcelize
+class PhoneGesturesNotice(
+	override val key: String = "idepref_security_phoneGestures",
+	override val title: Int = R.string.phone_gestures_title,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference {
+		val row = PhoneGesturesRow(context)
+		// Told again each time Settings comes back: the rehearsal or the check may have found out more.
+		activityOf(context)?.lifecycle?.addObserver(
+			LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) row.update() },
+		)
+		row.update()
+		return row
+	}
+
+	override fun onPreferenceClick(preference: Preference): Boolean {
+		preference.context.startActivity(Intent(preference.context, PhoneGesturesActivity::class.java))
+		return true
+	}
+}
+
+private class PhoneGesturesRow(
+	context: Context,
+) : Preference(context) {
+	private var status = PhoneGestures.Status.UNKNOWN
+
+	fun update() {
+		status = PhoneGestures.status(context)
+		summary =
+			when (status) {
+				PhoneGestures.Status.TAKES -> context.getString(R.string.phone_gestures_row_takes)
+				PhoneGestures.Status.MAY_TAKE ->
+					context.getString(R.string.phone_gestures_row_may, PhoneGestures.Maker.ofThisPhone()?.label.orEmpty())
+				PhoneGestures.Status.LEAVES -> context.getString(R.string.phone_gestures_row_leaves)
+				PhoneGestures.Status.UNKNOWN -> context.getString(R.string.phone_gestures_row_unknown)
+			}
+	}
+
+	override fun onBindViewHolder(holder: PreferenceViewHolder) {
+		super.onBindViewHolder(holder)
+		(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+		if (status != PhoneGestures.Status.LEAVES) showRed(holder)
+	}
+}
+
 /** A row of bold red text, so it is not read past; not a button. */
 private fun redNotice(context: Context): Preference =
 	object : Preference(context) {
 		override fun onBindViewHolder(holder: PreferenceViewHolder) {
 			super.onBindViewHolder(holder)
-			for (id in listOf(android.R.id.title, android.R.id.summary)) {
-				val text = holder.findViewById(id) as? TextView ?: continue
-				text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
-				text.setTypeface(text.typeface, Typeface.BOLD)
-				text.maxLines = Int.MAX_VALUE
-			}
+			showRed(holder)
 		}
 	}.apply { isSelectable = false }
+
+private fun showRed(holder: PreferenceViewHolder) {
+	for (id in listOf(android.R.id.title, android.R.id.summary)) {
+		val text = holder.findViewById(id) as? TextView ?: continue
+		text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
+		text.setTypeface(text.typeface, Typeface.BOLD)
+		text.maxLines = Int.MAX_VALUE
+	}
+}
 
 /** A row of text that shows all of [summary] with its styles, for the reason [SecuritySwitch] does, and is not a button. */
 private fun wholeSummaryNotice(
@@ -280,6 +340,17 @@ private fun showRehearsalUnfinished(
 		.show()
 }
 
+/** Says, once Instant Hide is on, that the rehearsal saw this phone take the tap for a gesture of its own. */
+private fun showPhoneGesturesFound(context: Context) {
+	MaterialAlertDialogBuilder(context)
+		.setTitle(R.string.phone_gestures_found_title)
+		.setMessage(R.string.phone_gestures_found_message)
+		.setPositiveButton(R.string.phone_gestures_show_how) { _, _ ->
+			context.startActivity(Intent(context, PhoneGesturesActivity::class.java))
+		}.setNegativeButton(android.R.string.ok, null)
+		.show()
+}
+
 @Parcelize
 class InstantHide(
 	override val key: String = SecurityPreferences.INSTANT_HIDE,
@@ -294,6 +365,7 @@ class InstantHide(
 				if (finished) {
 					setArmed(context, true)
 					pref.isChecked = true
+					if (PhoneGestures.tookLastTap) showPhoneGesturesFound(context)
 				} else {
 					// Another Settings window can have turned it on meanwhile.
 					pref.isChecked = SecurityPreferences.instantHideEnabled

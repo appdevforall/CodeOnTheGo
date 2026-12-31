@@ -205,6 +205,10 @@ object GestureDetectorHelper {
 		// One touch is one tap, whatever a phone that rewrites the events sends after the one that counted.
 		private var counted = false
 
+		/** Whether the last tap ended in a cancel: this phone takes the touch away for a gesture of its own. */
+		var taken = false
+			private set
+
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
 				MotionEvent.ACTION_DOWN -> {
@@ -247,6 +251,7 @@ object GestureDetectorHelper {
 		private fun end(event: MotionEvent): Boolean {
 			if (counted || driftExceeded || event.eventTime - event.downTime > MAX_TAP_DURATION_MS) return false
 			counted = true
+			taken = event.actionMasked == MotionEvent.ACTION_CANCEL
 			onDetected(event.eventTime)
 			return true
 		}

@@ -21,7 +21,7 @@ import android.content.Context
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 
 /**
- * Instant Hide's two flags, read through here rather than from [SecurityPreferences] directly so a
+ * Instant Hide's flags, read through here rather than from [SecurityPreferences] directly so a
  * test can stand in for the preferences, which need the running application.
  */
 internal interface HideState {
@@ -41,6 +41,11 @@ internal interface HideState {
 	 */
 	fun neutralized(context: Context): Boolean
 
+	/** What the last rehearsed or checked three-finger tap showed about this phone ([PhoneGestures]): a TAP value of [SecurityPreferences]. */
+	var threeFingerTap: Int
+		get() = SecurityPreferences.TAP_NOT_SEEN
+		set(_) = Unit
+
 	/**
 	 * Reads the flags again if another process changed them since this one read them; reads in between
 	 * come from memory.
@@ -57,6 +62,12 @@ internal object PreferencesHideState : HideState {
 		get() = SecurityPreferences.isHiddenStateActive
 		set(value) {
 			SecurityPreferences.isHiddenStateActive = value
+		}
+
+	override var threeFingerTap: Int
+		get() = SecurityPreferences.threeFingerTap
+		set(value) {
+			SecurityPreferences.threeFingerTap = value
 		}
 
 	override fun neutralized(context: Context): Boolean = Neutralization.isNeutralized(context)
