@@ -162,10 +162,19 @@ class IDEDebugClientImpl(
 			}
 		}
 
-	/** Detaches from the VM and lets the app run on. Blocks on JDWP: call it off the main thread. */
-	fun disposeVm() {
+	/**
+	 * Lets a paused app receive CoGo's message to exit, while its own code stays where it stopped. Blocks
+	 * on JDWP: call it off the main thread.
+	 */
+	fun wakeForMessages() {
 		val client = clientOrNull ?: return
-		client.adapter.disposeClient(client)
+		client.adapter.wakeForMessages(client)
+	}
+
+	/** Ends the app's process, paused or not, and none of its code goes on. Blocks on JDWP: call it off the main thread. */
+	fun endVm() {
+		val client = clientOrNull ?: return
+		client.adapter.endClient(client)
 	}
 
 	fun killVm() =

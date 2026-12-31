@@ -11,6 +11,7 @@ import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -43,7 +44,7 @@ class DebugSessionTest {
 		override fun hold(): AutoCloseable? = hold.invoke()?.also { holds += it }
 	}
 
-	private val fast = DebugSession.Timeouts(dispose = 300.milliseconds, end = 300.milliseconds, connect = 300.milliseconds)
+	private val fast = DebugSession.Timeouts(oldVm = 300.milliseconds, end = 300.milliseconds, connect = 300.milliseconds)
 
 	/** The app of a normal launch: it asks for the port as it starts, and its VM connects. */
 	private fun asksAndConnects(session: DebugSession) {
@@ -57,7 +58,8 @@ class DebugSessionTest {
 		app: DebugSession.App = FakeApp(),
 		port: Int = PORT,
 		started: Boolean = true,
-		dispose: () -> Unit = {},
+		wake: () -> Unit = {},
+		endVm: () -> Unit = {},
 		onStart: (DebugSession) -> Unit = ::asksAndConnects,
 	): DebugSession {
 		lateinit var session: DebugSession
@@ -65,9 +67,13 @@ class DebugSessionTest {
 			DebugSession(
 				app = app,
 				listenPort = { port },
-				disposeVm = {
-					events += "dispose"
-					dispose()
+				wakeForMessages = {
+					events += "wake"
+					wake()
+				},
+				endVm = {
+					events += "endVm"
+					endVm()
 				},
 				startActivity = {
 					events += "start"
@@ -82,11 +88,11 @@ class DebugSessionTest {
 	private fun launch(session: DebugSession) = runBlocking { session.launch() }
 
 	@Test
-	fun `a launch disposes the old VM, ends the app, starts it once and tells it the port`() {
+	fun `a launch ends the app and its old VM, starts it once and tells it the port`() {
 		val session = session()
 
 		assertThat(launch(session)).isEqualTo(Result.Attached)
-		assertThat(events).containsExactly("dispose", "end", "start", "port:$PORT").inOrder()
+		assertThat(events).containsExactly("wake", "end", "endVm", "start", "port:$PORT").inOrder()
 		assertThat(session.state).isEqualTo(State.ATTACHED)
 	}
 
@@ -166,12 +172,23 @@ class DebugSessionTest {
 	}
 
 	@Test
-	fun `a dispose that hangs or fails does not stop the launch`() {
+	fun `a call to the old VM that hangs or fails does not stop the launch`() {
 		val gate = CountDownLatch(1)
 
-		assertThat(launch(session(dispose = { gate.await(5, TimeUnit.SECONDS) }))).isEqualTo(Result.Attached)
-		assertThat(launch(session(dispose = { error("dead VM") }))).isEqualTo(Result.Attached)
+		assertThat(launch(session(wake = { gate.await(5, TimeUnit.SECONDS) }))).isEqualTo(Result.Attached)
+		assertThat(launch(session(wake = { error("dead VM") }))).isEqualTo(Result.Attached)
+		assertThat(launch(session(endVm = { gate.await(5, TimeUnit.SECONDS) }))).isEqualTo(Result.Attached)
+		assertThat(launch(session(endVm = { error("dead VM") }))).isEqualTo(Result.Attached)
 		gate.countDown()
+	}
+
+	@Test
+	fun `an app that does not answer is ended by the debugger, and asked again`() {
+		val ended = AtomicBoolean()
+		val app = FakeApp(end = { if (ended.get()) EndReply.GONE else awaitCancellation() })
+
+		assertThat(launch(session(app, endVm = { ended.set(true) }))).isEqualTo(Result.Attached)
+		assertThat(events).containsExactly("wake", "end", "endVm", "end", "start", "port:$PORT").inOrder()
 	}
 
 	@Test

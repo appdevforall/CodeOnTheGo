@@ -17,11 +17,17 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The app asks for the port on every start, whoever started it. Only a process that starts after the
  * old one is gone, and before a VM is attached, gets it: see [answerFor].
+ *
+ * @param wakeForMessages lets the app of the attached VM, if it is paused, receive [App.end], and none
+ *   of its own code go on. Blocks.
+ * @param endVm ends the process of the attached VM, if it is still there, through the debugger. That
+ *   works on a paused app, too. Blocks.
  */
 class DebugSession(
 	private val app: App,
 	private val listenPort: () -> Int,
-	private val disposeVm: () -> Unit,
+	private val wakeForMessages: () -> Unit,
+	private val endVm: () -> Unit,
 	private val startActivity: suspend () -> Boolean,
 	private val timeouts: Timeouts = Timeouts(),
 ) {
@@ -45,7 +51,8 @@ class DebugSession(
 	}
 
 	data class Timeouts(
-		val dispose: Duration = 5.seconds,
+		// Each call to the previous VM.
+		val oldVm: Duration = 5.seconds,
 		// Below the 10 s after which Android gives up on a receiver that does not finish: its result
 		// would look like that of a process that is gone.
 		val end: Duration = 5.seconds,
@@ -154,9 +161,17 @@ class DebugSession(
 		uid = app.uid() ?: return Failure.COULD_NOT_REACH
 		if (listenPort() <= 0) return Failure.COULD_NOT_REACH
 
-		// First: a VM that is paused cannot end its process, and dispose resumes it.
-		disposeOldVm()
-		when (withTimeoutOrNull(timeouts.end) { app.end() }) {
+		// Nothing here resumes a paused app: its code would run on past the breakpoint until it is gone.
+		bounded("Waking the previous VM", wakeForMessages)
+		var reply = withTimeoutOrNull(timeouts.end) { app.end() }
+		// The VM is there still if the app did not answer, or if another app was debugged before.
+		bounded("Ending the previous VM", endVm)
+		if (reply == null) {
+			// Android may have started the app again for its activity, which app.end closes.
+			log.warn("The app did not answer; asking again after the debugger ended it")
+			reply = withTimeoutOrNull(timeouts.end) { app.end() }
+		}
+		when (reply) {
 			null -> return Failure.DID_NOT_STOP
 			EndReply.REFUSED -> return Failure.COULD_NOT_REACH
 			EndReply.GONE -> Unit
@@ -176,15 +191,16 @@ class DebugSession(
 	}
 
 	// On its own thread, and bounded: a frozen or dead process must not block the launch.
-	private suspend fun disposeOldVm() {
+	private suspend fun bounded(
+		what: String,
+		call: () -> Unit,
+	) {
 		val done = CompletableDeferred<Unit>()
-		thread(isDaemon = true, name = "cotg-debug-dispose") {
-			runCatching { disposeVm() }.onFailure { log.warn("Disposing the previous VM failed", it) }
+		thread(isDaemon = true, name = "cotg-debug-old-vm") {
+			runCatching(call).onFailure { log.warn("{} failed", what, it) }
 			done.complete(Unit)
 		}
-		if (withTimeoutOrNull(timeouts.dispose) { done.await() } == null) {
-			log.warn("Disposing the previous VM did not finish")
-		}
+		if (withTimeoutOrNull(timeouts.oldVm) { done.await() } == null) log.warn("{} did not finish", what)
 	}
 
 	private fun fail(failure: Failure): Result {

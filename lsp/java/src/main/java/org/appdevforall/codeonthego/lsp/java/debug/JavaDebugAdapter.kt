@@ -6,6 +6,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
 import com.sun.jdi.Location
+import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
@@ -317,6 +318,34 @@ internal class JavaDebugAdapter :
 	// RemoteClient is a data class: two sessions of one app compare equal, so match the instance.
 	override fun releaseStart(client: RemoteClient) {
 		vms.firstOrNull { it.client === client }?.let { StartGateRelease.release(it.vm) }
+	}
+
+	override fun wakeForMessages(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client }?.vm ?: return
+		try {
+			for (thread in vm.allThreads()) {
+				if (!receivesMessages(thread.name())) continue
+				// Each stop adds one to the count, and the thread goes on at zero.
+				repeat(thread.suspendCount()) { thread.resume() }
+			}
+		} catch (e: ObjectCollectedException) {
+			logger.debug("A thread of VM '{}' ended meanwhile", client.name, e)
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
+	}
+
+	// Android delivers a message on a Binder thread, which hands it to the target runtime's own thread
+	// (the name is a contract with its TargetRuntimeInstaller).
+	private fun receivesMessages(threadName: String) = threadName == "cotg-debug" || threadName.startsWith("binder:", ignoreCase = true)
+
+	override fun endClient(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client } ?: return
+		try {
+			vm.vm.exit(1)
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
 	}
 
 	override fun disposeClient(client: RemoteClient) {
