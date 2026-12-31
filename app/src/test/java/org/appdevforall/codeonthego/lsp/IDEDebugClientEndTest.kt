@@ -9,6 +9,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.DebugSession
 import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -68,6 +69,24 @@ class IDEDebugClientEndTest {
 		client.onAttach(next)
 		assertThat(client.clientOrNull).isSameInstanceAs(next)
 		assertThat(state.value).isEqualTo(DebuggerConnectionState.ATTACHED)
+	}
+
+	@Test
+	fun `an app that goes only after the next one was launched leaves that launch alone`() {
+		val launch = mockk<DebugSession>(relaxed = true) { every { onVmAttached() } returns true }
+		val nextLaunch = mockk<DebugSession>(relaxed = true)
+		val app = session()
+		every { DebugLauncher.current } returns launch
+		client.onAttach(app)
+
+		every { DebugLauncher.current } returns nextLaunch
+		client.onDisconnect(app)
+
+		verify(exactly = 1) { launch.onVmDisconnected() }
+		verify(exactly = 0) {
+			nextLaunch.onVmDisconnected()
+			TargetRuntimeMessages.forgetApp()
+		}
 	}
 
 	/** Two sessions of one app have the same values. */

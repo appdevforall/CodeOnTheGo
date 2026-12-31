@@ -10,10 +10,13 @@ import java.net.Socket
 /**
  * One JDWP connection, for JDI. Another thread may [close] it, which ends a read or write that hangs.
  *
+ * @param accepted whether the other side has proved to be the app to debug. Until then it may send only
+ *   small packets, or a few strangers could use up CoGo's memory.
  * @param onCommand is called for each command that is sent.
  */
 internal class JdwpConnection(
 	private val socket: Socket,
+	private val accepted: () -> Boolean = { true },
 	private val onCommand: () -> Unit = {},
 ) : Connection() {
 	private val input = DataInputStream(socket.getInputStream().buffered())
@@ -41,7 +44,8 @@ internal class JdwpConnection(
 					} catch (e: EOFException) {
 						return ByteArray(0)
 					}
-				if (length !in HEADER_SIZE..MAX_PACKET_SIZE) throw IOException("Not a JDWP packet: $length bytes")
+				val largest = if (accepted()) MAX_PACKET_SIZE else MAX_UNPROVEN_PACKET_SIZE
+				if (length !in HEADER_SIZE..largest) throw IOException("Not a JDWP packet: $length bytes")
 				val packet =
 					try {
 						ByteArray(length)
@@ -81,5 +85,8 @@ internal class JdwpConnection(
 
 		// The largest reply seen, a list of all classes, had 2.1 MB. The length comes from the other side.
 		const val MAX_PACKET_SIZE = 64 * 1024 * 1024
+
+		// Up to the start code, the app sends a few hundred bytes at a time.
+		const val MAX_UNPROVEN_PACKET_SIZE = 1024 * 1024
 	}
 }

@@ -4,12 +4,15 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
 import android.os.Looper
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -23,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,12 +50,15 @@ class DebugAppCardLaunchTest {
 
 			override fun getApplicationContext(): Context = app
 		}
+	private val current = DebugLauncher::class.java.getDeclaredField("current").apply { isAccessible = true }
 
 	@After
 	fun tearDown() {
 		unmockkAll()
 		runBlocking { DebugAppCard.dismiss() }
 		scope.cancel()
+		// The launcher outlives this test: a launch left here would refuse the app of a later test.
+		current.set(null, null)
 	}
 
 	@Test
@@ -117,20 +124,38 @@ class DebugAppCardLaunchTest {
 		mockkObject(DebugAppCard, TargetRuntimeMessages)
 		every { DebugAppCard.shouldShow(any(), any()) } returns false
 		val session = mockk<DebugSession>(relaxed = true)
-		val current = DebugLauncher::class.java.getDeclaredField("current").apply { isAccessible = true }
 		current.set(null, session)
-		try {
-			for ((state, times) in listOf(DebugSession.State.ATTACHED to 0, DebugSession.State.ENDED to 1)) {
-				every { session.state } returns state
-				// The app is not installed here, so the launch fails before it touches the session.
-				val launch = scope.async { DebugLauncher.launch(context, "com.example") }
-				assertThat(await { launch.isCompleted }).isTrue()
-				verify(exactly = times) { TargetRuntimeMessages.forgetApp() }
-			}
-			verify(exactly = 0) { session.end() }
-		} finally {
-			current.set(null, null)
+		for ((state, times) in listOf(DebugSession.State.ATTACHED to 0, DebugSession.State.ENDED to 1)) {
+			every { session.state } returns state
+			// The app is not installed here, so the launch fails before it touches the session.
+			val launch = scope.async { DebugLauncher.launch(context, "com.example") }
+			assertThat(await { launch.isCompleted }).isTrue()
+			verify(exactly = times) { TargetRuntimeMessages.forgetApp() }
 		}
+		verify(exactly = 0) { session.end() }
+	}
+
+	@Test
+	fun `the app starts without the screens it had before`() {
+		mockkObject(DebugAppCard, TargetRuntimeMessages, JdwpOptions)
+		every { DebugAppCard.shouldShow(any(), any()) } returns false
+		every { JdwpOptions.activeJdwpPort() } returns 1
+		coEvery { TargetRuntimeMessages.exitApp(any(), any()) } returns DebugSession.EndReply.GONE
+		val runtime =
+			ProviderInfo().apply {
+				name = "Runtime"
+				packageName = "com.example"
+				authority = "com.example.cotg-target-runtime"
+				applicationInfo = ApplicationInfo().apply { packageName = "com.example" }
+			}
+		shadowOf(app.packageManager).addOrUpdateProvider(runtime)
+
+		scope.async { DebugLauncher.launch(context, "com.example") }
+
+		assertThat(await { shadowOf(app).peekNextStartedActivity() != null }).isTrue()
+		val flags = shadowOf(app).nextStartedActivity.flags
+		assertThat(flags and Intent.FLAG_ACTIVITY_CLEAR_TASK).isNotEqualTo(0)
+		assertThat(flags and Intent.FLAG_ACTIVITY_NEW_TASK).isNotEqualTo(0)
 	}
 
 	@Test

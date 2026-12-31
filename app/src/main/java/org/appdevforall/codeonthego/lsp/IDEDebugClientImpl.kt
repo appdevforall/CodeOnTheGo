@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.newFixedThreadPoolContext
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.DebugSession
 import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
@@ -56,6 +57,9 @@ class IDEDebugClientImpl(
 	private val clientContext = newFixedThreadPoolContext(4, "IDEDebugClient")
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
+
+	/** The launch of the app that attached here. An app that hangs can go long after the next one was launched. */
+	private var session: DebugSession? = null
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
 
@@ -327,6 +331,7 @@ class IDEDebugClientImpl(
 			return
 		}
 
+		session = DebugLauncher.current
 		clients += client
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
@@ -341,8 +346,8 @@ class IDEDebugClientImpl(
 	private fun disconnect(client: RemoteClient) {
 		logger.debug("onDisconnect: client={}", client)
 		if (client !in clients) return
-		DebugLauncher.current?.onVmDisconnected()
-		TargetRuntimeMessages.forgetApp()
+		session?.onVmDisconnected()
+		if (session === DebugLauncher.current) TargetRuntimeMessages.forgetApp()
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
 		connectionState = DebuggerConnectionState.DETACHED

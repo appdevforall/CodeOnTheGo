@@ -19,6 +19,7 @@ import org.appdevforall.codeonthego.actions.EditorActivityAction
 import org.appdevforall.codeonthego.actions.getContext
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.IProjectManager
@@ -77,6 +78,11 @@ class QuickBuildAction(
 		// the user never agreed to give up. No caller reaches this today - getActivity() is
 		// non-null on every toolbar path - so refusing is cheaper than defending the branch.
 		val activity = data.getActivity() ?: return false
+		if (DebugLauncher.isLaunching) {
+			// It would replace the app that is starting.
+			activity.flashError(R.string.debug_err_launch_running)
+			return true
+		}
 		if (launchTap(activity, sessionManager) == null) {
 			// A plugin's tap is still saving, and it builds the same thing; say so, or the press
 			// reads as a broken button.

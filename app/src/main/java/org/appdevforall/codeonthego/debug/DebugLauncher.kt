@@ -118,7 +118,9 @@ object DebugLauncher {
 				endVm = { IDEDebugClientImpl.getInstance()?.endVm() },
 				startActivity = {
 					withContext(Dispatchers.Main.immediate) {
-						context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+						// The old screens are still there if the debugger had to end the app.
+						val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+						context.startActivity(launchIntent.addFlags(flags))
 					}
 					true
 				},
