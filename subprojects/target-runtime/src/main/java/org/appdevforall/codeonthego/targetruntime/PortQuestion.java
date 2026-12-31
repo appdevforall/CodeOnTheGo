@@ -4,6 +4,7 @@ import android.annotation.TargetApi;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -21,11 +22,14 @@ final class PortQuestion {
 	/** Contract with CoGo's debug launcher. */
 	static final String ACTION = IdeCheck.IDE_PACKAGE + ".action.DEBUG_PORT";
 
-	/** The answer's extra that holds the Binder. Its first transaction takes nothing and returns the port (int) and the code (long). */
+	/** The answer's extra that holds the Binder. Its first transaction takes {@link #PROCESS} and returns the port (int) and the code (long). */
 	static final String EXTRA_IDE = "ide";
 
 	/** The longest a start waits for the port. The slowest answer measured while CoGo ran a build is 57 ms. */
 	static final long LIMIT_MS = 500;
+
+	/** CoGo pings it to wake this process, which some phones freeze in the background, also while it is paused. */
+	private static final IBinder PROCESS = new Binder();
 
 	/**
 	 * Blocks until the port is there or {@link #LIMIT_MS} is over.
@@ -71,6 +75,7 @@ final class PortQuestion {
 		Parcel request = Parcel.obtain();
 		Parcel reply = Parcel.obtain();
 		try {
+			request.writeStrongBinder(PROCESS);
 			ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0);
 			return new PortAnswer(reply.readInt(), reply.readLong());
 		} catch (RemoteException e) {

@@ -24,12 +24,14 @@ import kotlin.time.Duration.Companion.seconds
  * @param onConnect gets the VM, its start codes, and a function to call before the VM is attached: true
  *   means that the connection stays open from then on, false that it was cut off already.
  * @param onSilent is told the port of a stranger that was cut off because it stopped answering.
+ * @param onCommand is called for each command that goes to a VM.
  */
 internal class JDWPListenerThread(
 	private val listener: ListenerState,
 	private val createVm: (Connection) -> VirtualMachine,
 	private val onConnect: (vm: VirtualMachine, codes: Set<Long>, accepted: () -> Boolean) -> Unit,
 	private val onSilent: (port: Int) -> Unit,
+	private val onCommand: () -> Unit = {},
 	private val limit: Duration = SILENCE_LIMIT,
 ) : Thread("JDWPListenerThread") {
 	private val watch = Timer("JDWPSilenceWatch", true)
@@ -74,7 +76,7 @@ internal class JDWPListenerThread(
 			}
 		var accepted = false
 		try {
-			val connection = JdwpConnection(socket)
+			val connection = JdwpConnection(socket, onCommand)
 			connection.handshake()
 			val vm = createVm(connection)
 			onConnect(vm, StartGateRelease.codes(vm)) { cutOff.cancel().also { accepted = it } }

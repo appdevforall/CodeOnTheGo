@@ -14,6 +14,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.IBinder;
 import android.os.Parcel;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -102,9 +103,11 @@ public class MessagesTest {
 	@Test
 	public void theAnswerIsCalledForThePort() throws Exception {
 		Bundle answer = new Bundle();
+		AtomicReference<IBinder> process = new AtomicReference<>();
 		answer.putBinder(PortQuestion.EXTRA_IDE, new Binder() {
 			@Override
 			protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+				process.set(data.readStrongBinder());
 				reply.writeInt(code == FIRST_CALL_TRANSACTION ? 41234 : -1);
 				reply.writeLong(-77L);
 				return true;
@@ -115,6 +118,8 @@ public class MessagesTest {
 		PortAnswer got = askOffTheMainThread(app);
 		assertThat(got.port).isEqualTo(41234);
 		assertThat(got.code).isEqualTo(-77L);
+		// With it CoGo wakes the app when the phone has frozen it.
+		assertThat(process.get().pingBinder()).isTrue();
 	}
 
 	@Test
