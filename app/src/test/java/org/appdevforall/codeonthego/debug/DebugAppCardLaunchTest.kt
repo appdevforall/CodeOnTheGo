@@ -107,7 +107,7 @@ class DebugAppCardLaunchTest {
 
 		assertThat(await { launch.isCompleted }).isTrue()
 		assertThat(runBlocking { launch.await() }).isFalse()
-		assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo(app.getString(R.string.msg_app_launch_failed))
+		assertThat(ShadowToast.getTextOfLatestToast()).contains("could not reach the app")
 		assertThat(DebugLauncher.isLaunching).isFalse()
 	}
 

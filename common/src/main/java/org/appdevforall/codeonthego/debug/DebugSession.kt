@@ -107,7 +107,17 @@ class DebugSession(
 	private var keepAlive: AutoCloseable? = null
 
 	suspend fun launch(): Result {
-		withContext(NonCancellable) { prepareAndStart() }?.let { return fail(it) }
+		val failure =
+			withContext(NonCancellable) {
+				try {
+					prepareAndStart()
+				} catch (e: Exception) {
+					// Or a VM could still attach to a launch that the user was told has failed.
+					end()
+					throw e
+				}
+			}
+		if (failure != null) return fail(failure)
 
 		if (withTimeoutOrNull(timeouts.connect) { attached.await() } == null) {
 			// A VM that attached just as the wait ran out is attached: keep it. Checked under the lock

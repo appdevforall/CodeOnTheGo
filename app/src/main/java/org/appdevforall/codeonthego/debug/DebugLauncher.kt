@@ -70,7 +70,8 @@ object DebugLauncher {
 		} catch (e: Exception) {
 			// Restart and Try again have nobody above them who would catch this.
 			log.error("The debug launch failed", e)
-			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
+			val message = context.getString(R.string.debug_err_could_not_reach, context.getString(R.string.app_name))
+			showFailure(context, packageName, message)
 			return false
 		} finally {
 			launching.unlock()
@@ -126,6 +127,7 @@ object DebugLauncher {
 				TargetRuntimeMessages.answeringPort(context, session::answerFor) { session.launch() }
 			}
 		if (result is DebugSession.Result.Failed) {
+			TargetRuntimeMessages.forgetApp()
 			// Only COULD_NOT_REACH takes the app name; the other messages ignore the extra argument.
 			val message = context.getString(messageOf(result.failure), context.getString(R.string.app_name))
 			showFailure(context, packageName, message)

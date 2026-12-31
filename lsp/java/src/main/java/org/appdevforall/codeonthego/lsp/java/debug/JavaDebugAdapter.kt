@@ -348,7 +348,11 @@ internal class JavaDebugAdapter :
 		val deadline = System.nanoTime() + UNLIST_TIMEOUT.inWholeNanoseconds
 		while (vms.any { it === vm } && System.nanoTime() < deadline) Thread.sleep(10)
 		// No event comes for a VM that was gone before it was listed, and left there it blocks every later one.
-		if (vms.remove(vm)) logger.warn("VM '{}' was still listed after its end", client.name)
+		if (vms.remove(vm)) {
+			logger.warn("VM '{}' was still listed after its end", client.name)
+			// Its disconnect event is ignored from now on, and with it the clean-up. Blocks until the app answers or dies.
+			thread(isDaemon = true, name = "JDWPDispose") { runCatching { vm.close() } }
+		}
 	}
 
 	override fun disposeClient(client: RemoteClient) {

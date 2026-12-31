@@ -9,6 +9,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
@@ -40,7 +41,7 @@ class IDEDebugClientEndTest {
 
 	@Before
 	fun setUp() {
-		mockkObject(IProjectManager.Companion, DebugLauncher)
+		mockkObject(IProjectManager.Companion, DebugLauncher, TargetRuntimeMessages)
 		every { IProjectManager.getInstance() } returns mockk(relaxed = true) { every { projectDir } returns File("/p") }
 		client = IDEDebugClientImpl(viewModel)
 	}
@@ -59,6 +60,8 @@ class IDEDebugClientEndTest {
 		client.endVm()
 
 		verify { adapter.endClient(dead) }
+		// Android ends a frozen app that is called, so one that is no longer debugged is left alone.
+		verify(exactly = 1) { TargetRuntimeMessages.forgetApp() }
 		assertThat(state.value).isEqualTo(DebuggerConnectionState.DETACHED)
 
 		val next = session()
