@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 
 class DebugStartTest {
 
+	private static final long CODE = 8_123_456_789_012_345L;
+
 	private final List<Integer> attached = new ArrayList<>();
 	private int trustChecks;
 
@@ -30,6 +32,8 @@ class DebugStartTest {
 		DebugStart.run(ide(41234, true), port -> {
 			attached.add(port);
 			assertThat(StartGate.released).isFalse();
+			// CoGo reads it as soon as it is connected
+			assertThat(StartGate.code).isEqualTo(CODE);
 			new Thread(() -> {
 				try {
 					Thread.sleep(200);
@@ -62,7 +66,7 @@ class DebugStartTest {
 
 	@Test
 	void withoutAnAnswerNothingElseHappens() {
-		start(PortQuestion.NO_PORT, true, true);
+		start(0, true, true);
 
 		assertThat(attached).isEmpty();
 		assertThat(trustChecks).isEqualTo(0);
@@ -71,8 +75,8 @@ class DebugStartTest {
 	private DebugStart.Ide ide(int port, boolean trusted) {
 		return new DebugStart.Ide() {
 			@Override
-			public int askPort() {
-				return port;
+			public PortAnswer ask() {
+				return new PortAnswer(port, CODE);
 			}
 
 			@Override

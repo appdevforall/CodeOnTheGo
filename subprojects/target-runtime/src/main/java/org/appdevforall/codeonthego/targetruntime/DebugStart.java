@@ -4,19 +4,15 @@ package org.appdevforall.codeonthego.targetruntime;
 final class DebugStart {
 
 	static void run(Ide ide, Attacher attacher) {
-		int port = ide.askPort();
+		PortAnswer answer = ide.ask();
 		// Checked only after an answer, so a normal start pays no PackageManager lookups.
-		if (!isValidPort(port) || !ide.isTrusted()) {
+		if (!answer.hasPort() || !ide.isTrusted()) {
 			return;
 		}
-		StartGate.close();
-		if (attacher.attach(port)) {
+		StartGate.close(answer.code);
+		if (attacher.attach(answer.port)) {
 			StartGate.hold();
 		}
-	}
-
-	private static boolean isValidPort(int port) {
-		return port > 0 && port <= 65535;
 	}
 
 	private DebugStart() {}
@@ -29,8 +25,8 @@ final class DebugStart {
 	/** CoGo as this start sees it. */
 	interface Ide {
 
-		/** The debugger's port, or {@link PortQuestion#NO_PORT} when CoGo is not waiting for this app. */
-		int askPort();
+		/** See {@link PortQuestion#ask}. */
+		PortAnswer ask();
 
 		/** Whether the installed CoGo is the one that built this app: whoever listens on the port can run code here. */
 		boolean isTrusted();

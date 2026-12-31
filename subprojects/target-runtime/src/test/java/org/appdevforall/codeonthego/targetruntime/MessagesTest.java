@@ -17,6 +17,7 @@ import android.os.Parcel;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -38,7 +39,7 @@ public class MessagesTest {
 	public void anAnswerWithoutABinderIsNoPort() throws Exception {
 		answerWith(new Bundle());
 
-		assertThat(askOffTheMainThread(app)).isEqualTo(PortQuestion.NO_PORT);
+		assertThat(askOffTheMainThread(app).hasPort()).isFalse();
 	}
 
 	@Test
@@ -57,7 +58,7 @@ public class MessagesTest {
 		};
 		long start = System.nanoTime();
 
-		assertThat(PortQuestion.ask(silent, handler())).isEqualTo(PortQuestion.NO_PORT);
+		assertThat(PortQuestion.ask(silent, handler()).hasPort()).isFalse();
 		assertThat((System.nanoTime() - start) / 1_000_000).isAtLeast(PortQuestion.LIMIT_MS - 50);
 	}
 
@@ -87,12 +88,15 @@ public class MessagesTest {
 			@Override
 			protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
 				reply.writeInt(code == FIRST_CALL_TRANSACTION ? 41234 : -1);
+				reply.writeLong(-77L);
 				return true;
 			}
 		});
 		answerWith(answer);
 
-		assertThat(askOffTheMainThread(app)).isEqualTo(41234);
+		PortAnswer got = askOffTheMainThread(app);
+		assertThat(got.port).isEqualTo(41234);
+		assertThat(got.code).isEqualTo(-77L);
 	}
 
 	@Test
@@ -103,7 +107,7 @@ public class MessagesTest {
 
 	@Test
 	public void theQuestionGoesToCoGoOnly() throws Exception {
-		assertThat(askOffTheMainThread(app)).isEqualTo(PortQuestion.NO_PORT);
+		assertThat(askOffTheMainThread(app).hasPort()).isFalse();
 
 		Intent question = shadowOf(app).getBroadcastIntents().get(0);
 		assertThat(question.getAction()).isEqualTo(PortQuestion.ACTION);
@@ -120,16 +124,16 @@ public class MessagesTest {
 		}, new IntentFilter(PortQuestion.ACTION));
 	}
 
-	private int askOffTheMainThread(Context context) throws Exception {
+	private PortAnswer askOffTheMainThread(Context context) throws Exception {
 		// Robolectric runs receivers on the main looper, which this test's thread has to keep running.
-		AtomicInteger port = new AtomicInteger(-1);
-		Thread start = new Thread(() -> port.set(PortQuestion.ask(context, handler())));
+		AtomicReference<PortAnswer> answer = new AtomicReference<>();
+		Thread start = new Thread(() -> answer.set(PortQuestion.ask(context, handler())));
 		start.start();
 		for (int i = 0; i < 200 && start.isAlive(); i++) {
 			shadowOf(app.getMainLooper()).idle();
 			start.join(10);
 		}
-		return port.get();
+		return answer.get();
 	}
 
 	private Handler handler() {

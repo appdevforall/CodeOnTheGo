@@ -32,7 +32,7 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 		ExitReceiver.register(context, handler);
 		DebugStart.run(new DebugStart.Ide() {
 			@Override
-			public int askPort() {
+			public PortAnswer ask() {
 				return PortQuestion.ask(context, handler);
 			}
 

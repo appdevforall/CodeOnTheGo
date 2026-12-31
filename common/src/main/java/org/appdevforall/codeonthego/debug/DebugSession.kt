@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.security.SecureRandom
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -15,7 +16,7 @@ import kotlin.time.Duration.Companion.seconds
  * the process from being frozen while the VM is attached.
  *
  * The app asks for the port on every start, whoever started it. Only a process that starts after the
- * old one is gone, and before a VM is attached, gets it: see [portFor].
+ * old one is gone, and before a VM is attached, gets it: see [answerFor].
  */
 class DebugSession(
 	private val app: App,
@@ -52,6 +53,12 @@ class DebugSession(
 		val connect: Duration = 30.seconds,
 	)
 
+	/** What the launched app is told: the debugger's port, and the code by which its VM is known. */
+	data class Answer(
+		val port: Int,
+		val code: Long,
+	)
+
 	enum class State { IDLE, PREPARING, WAITING_FOR_VM, ATTACHED, ENDED }
 
 	sealed interface Result {
@@ -82,6 +89,9 @@ class DebugSession(
 	@Volatile
 	private var uid: Int? = null
 
+	// Not 0, which a VM has that got no answer.
+	private val code = generateSequence(SecureRandom()::nextLong).first { it != 0L }
+
 	private val lock = Any()
 	private val attached = CompletableDeferred<Unit>()
 	private var keepAlive: AutoCloseable? = null
@@ -101,11 +111,17 @@ class DebugSession(
 		return Result.Attached
 	}
 
-	/** The answer to an app's question for the debugger's port, given its uid; 0 for no debugger. */
-	fun portFor(asker: Int): Int {
-		if (asker != uid || state != State.WAITING_FOR_VM) return 0
-		return listenPort().coerceAtLeast(0)
+	/** The answer to an app's question for the debugger's port, given its uid; null for no debugger. */
+	fun answerFor(asker: Int): Answer? {
+		if (asker != uid || state != State.WAITING_FOR_VM) return null
+		return listenPort().takeIf { it > 0 }?.let { Answer(it, code) }
 	}
+
+	/**
+	 * Whether this launch waits for the VM that has just connected: one that knows its [code]. Any app
+	 * on the phone can connect to the port, but only the launched one was told the code.
+	 */
+	fun expects(codes: Set<Long>): Boolean = state == State.WAITING_FOR_VM && code in codes
 
 	/** Called when a VM connects. Returns false for a VM that this launch does not wait for. */
 	fun onVmAttached(): Boolean {

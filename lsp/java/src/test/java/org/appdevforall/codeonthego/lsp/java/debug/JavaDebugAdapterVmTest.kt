@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 import com.google.common.truth.Truth.assertThat
 import com.sun.jdi.ClassType
 import com.sun.jdi.Field
+import com.sun.jdi.LongValue
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
@@ -43,7 +44,7 @@ class JavaDebugAdapterVmTest {
 
 	@Test
 	fun `a VM is unlisted before the client is told it disconnected`() {
-		val client = mockk<IDebugClient>(relaxed = true)
+		val client = clientOf()
 		val adapter = adapterWith(client)
 		val first = JdiFake.of<VirtualMachine>()
 		adapter.vms += connection(adapter, first.proxy)
@@ -66,7 +67,7 @@ class JavaDebugAdapterVmTest {
 
 	@Test
 	fun `a VM whose attach fails is unlisted and disposed, and the next VM is accepted`() {
-		val client = mockk<IDebugClient>(relaxed = true)
+		val client = clientOf()
 		every { client.onAttach(any()) } throws IllegalStateException("attach failed") andThen Unit
 		val adapter = adapterWith(client)
 		val gate = Gate()
@@ -86,6 +87,34 @@ class JavaDebugAdapterVmTest {
 		verify(exactly = 2) { client.onAttach(any()) }
 	}
 
+	@Test
+	fun `a VM without the launch's code is let go, and the app's own VM after it is accepted`() {
+		val client = clientOf(CODE)
+		val adapter = adapterWith(client)
+		val gate = Gate(code = CODE + 1)
+		val stranger = gate.vm(quiet)
+		val own = Gate(code = CODE).vm(quiet)
+
+		adapter.onConnectedToVm(stranger.proxy)
+
+		assertThat(adapter.vms).isEmpty()
+		assertThat(gate.releases()).isEqualTo(1)
+		assertThat(stranger.count("dispose")).isEqualTo(1)
+		verify(exactly = 0) { client.onAttach(any()) }
+
+		adapter.onConnectedToVm(own.proxy)
+
+		assertThat(own.count("dispose")).isEqualTo(0)
+		assertThat(adapter.vms.map { it.vm }).containsExactly(own.proxy)
+		verify(exactly = 1) { client.onAttach(any()) }
+	}
+
+	/** A client that expects only a VM that holds [code], or any VM without one. */
+	private fun clientOf(code: Long? = null) =
+		mockk<IDebugClient>(relaxed = true) {
+			every { expectsVm(any()) } answers { code == null || code in firstArg<Set<Long>>() }
+		}
+
 	private val quiet: (String, Array<out Any?>) -> Any? = { name, _ ->
 		when (name) {
 			"name" -> "app"
@@ -99,9 +128,19 @@ class JavaDebugAdapterVmTest {
 	private fun quietVm() = JdiFake.of<VirtualMachine>(quiet)
 
 	/** The target runtime's StartGate class, loaded in a VM. */
-	private class Gate {
+	private class Gate(
+		code: Long = 0,
+	) {
 		private val field = JdiFake.of<Field>()
-		private val type = JdiFake.of<ClassType> { name, _ -> if (name == "fieldByName") field.proxy else null }
+		private val value = JdiFake.of<LongValue> { name, _ -> if (name == "value") code else null }
+		private val type =
+			JdiFake.of<ClassType> { name, _ ->
+				when (name) {
+					"fieldByName" -> field.proxy
+					"getValue" -> value.proxy
+					else -> null
+				}
+			}
 
 		fun vm(answer: (String, Array<out Any?>) -> Any? = { _, _ -> null }) =
 			JdiFake.of<VirtualMachine> { name, args ->
@@ -258,4 +297,8 @@ class JavaDebugAdapterVmTest {
 		eventHandler = eventHandler,
 		evalContext = mockk(relaxed = true),
 	)
+
+	private companion object {
+		const val CODE = 8_123_456_789_012_345
+	}
 }

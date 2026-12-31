@@ -11,20 +11,18 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Asks CoGo for the debugger's port (ADFA-7720). The question is an ordered broadcast to CoGo's package. It never starts CoGo: when no launch waits there, the empty answer is back within a few ms. Otherwise the answer is a Binder of CoGo, and one call on it returns the port. The call is what tells CoGo who asks: Android gives it the caller's uid, which a broadcast does not have.
+ * Asks CoGo for the debugger's port (ADFA-7720). The question is an ordered broadcast to CoGo's package. It never starts CoGo: when no launch waits there, the empty answer is back within a few ms. Otherwise the answer is a Binder of CoGo, and one call on it returns the {@link PortAnswer}. The call is what tells CoGo who asks: Android gives it the caller's uid, which a broadcast does not have.
  */
 final class PortQuestion {
 
 	/** Contract with CoGo's debug launcher. */
 	static final String ACTION = IdeCheck.IDE_PACKAGE + ".action.DEBUG_PORT";
 
-	/** The answer's extra that holds the Binder. Its first transaction takes nothing and returns the port. */
+	/** The answer's extra that holds the Binder. Its first transaction takes nothing and returns the port (int) and the code (long). */
 	static final String EXTRA_IDE = "ide";
-
-	static final int NO_PORT = 0;
 
 	/** The longest a start waits for the port. The slowest answer measured while CoGo ran a build is 57 ms. */
 	static final long LIMIT_MS = 500;
@@ -35,13 +33,13 @@ final class PortQuestion {
 	 * @param handler
 	 *            receives the answer and calls CoGo; must not belong to the calling thread
 	 */
-	static int ask(Context context, Handler handler) {
-		final AtomicInteger port = new AtomicInteger(NO_PORT);
+	static PortAnswer ask(Context context, Handler handler) {
+		final AtomicReference<PortAnswer> answer = new AtomicReference<>(PortAnswer.NONE);
 		final CountDownLatch answered = new CountDownLatch(1);
 		BroadcastReceiver result = new BroadcastReceiver() {
 			@Override
 			public void onReceive(Context receiverContext, Intent intent) {
-				port.set(portFrom(getResultExtras(false)));
+				answer.set(callIde(getResultExtras(false)));
 				answered.countDown();
 			}
 		};
@@ -50,29 +48,29 @@ final class PortQuestion {
 		try {
 			if (!answered.await(LIMIT_MS, TimeUnit.MILLISECONDS)) {
 				RuntimeLog.i("No answer from CoGo in time; starting without the debugger");
-				return NO_PORT;
+				return PortAnswer.NONE;
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			return NO_PORT;
+			return PortAnswer.NONE;
 		}
-		return port.get();
+		return answer.get();
 	}
 
 	@TargetApi(18)
-	private static int portFrom(Bundle answer) {
-		IBinder ide = answer == null ? null : answer.getBinder(EXTRA_IDE);
+	private static PortAnswer callIde(Bundle result) {
+		IBinder ide = result == null ? null : result.getBinder(EXTRA_IDE);
 		if (ide == null) {
-			return NO_PORT;
+			return PortAnswer.NONE;
 		}
 		Parcel request = Parcel.obtain();
 		Parcel reply = Parcel.obtain();
 		try {
 			ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0);
-			return reply.readInt();
+			return new PortAnswer(reply.readInt(), reply.readLong());
 		} catch (RemoteException e) {
 			RuntimeLog.w("CoGo went away before it told the port", e);
-			return NO_PORT;
+			return PortAnswer.NONE;
 		} finally {
 			reply.recycle();
 			request.recycle();

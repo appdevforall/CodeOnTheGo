@@ -109,7 +109,7 @@ object DebugLauncher {
 
 		val result =
 			withContext(Dispatchers.IO) {
-				TargetRuntimeMessages.answeringPort(context, session::portFor) { session.launch() }
+				TargetRuntimeMessages.answeringPort(context, session::answerFor) { session.launch() }
 			}
 		if (result is DebugSession.Result.Failed) {
 			// Only COULD_NOT_REACH takes the app name; the other messages ignore the extra argument.

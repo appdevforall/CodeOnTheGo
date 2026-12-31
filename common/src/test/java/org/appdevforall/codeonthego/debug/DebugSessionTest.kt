@@ -47,7 +47,9 @@ class DebugSessionTest {
 
 	/** The app of a normal launch: it asks for the port as it starts, and its VM connects. */
 	private fun asksAndConnects(session: DebugSession) {
-		events += "port:${session.portFor(APP_UID)}"
+		val answer = session.answerFor(APP_UID)
+		events += "port:${answer?.port}"
+		assertThat(session.expects(setOf(checkNotNull(answer).code))).isTrue()
 		session.onVmAttached()
 	}
 
@@ -91,38 +93,60 @@ class DebugSessionTest {
 	@Test
 	fun `nobody gets the port, and no VM is accepted, before the old process is gone`() {
 		lateinit var session: DebugSession
-		var port: Int? = null
+		var answer: DebugSession.Answer? = null
 		var accepted: Boolean? = null
 		val app =
 			FakeApp(end = {
-				port = session.portFor(APP_UID)
+				answer = session.answerFor(APP_UID)
 				accepted = session.onVmAttached()
 				EndReply.GONE
 			})
 		session = session(app)
 
 		assertThat(launch(session)).isEqualTo(Result.Attached)
-		assertThat(port).isEqualTo(0)
+		assertThat(answer).isNull()
 		assertThat(accepted).isFalse()
 	}
 
 	@Test
 	fun `only the launched app gets the port, and only until its VM is attached`() {
-		val answers = mutableListOf<Int>()
+		val answers = mutableListOf<Int?>()
 		val session =
 			session(onStart = {
-				answers += it.portFor(APP_UID + 1)
-				answers += it.portFor(-1)
-				answers += it.portFor(APP_UID)
+				answers += it.answerFor(APP_UID + 1)?.port
+				answers += it.answerFor(-1)?.port
+				answers += it.answerFor(APP_UID)?.port
 				it.onVmAttached()
-				answers += it.portFor(APP_UID)
+				answers += it.answerFor(APP_UID)?.port
 			})
 
 		launch(session)
 		session.onVmDisconnected()
-		answers += session.portFor(APP_UID)
+		answers += session.answerFor(APP_UID)?.port
 
-		assertThat(answers).containsExactly(0, 0, PORT, 0, 0).inOrder()
+		assertThat(answers).containsExactly(null, null, PORT, null, null).inOrder()
+	}
+
+	@Test
+	fun `only a VM with the code of this launch is expected, and only while it waits`() {
+		val codes = mutableListOf<Long>()
+		val expected = mutableListOf<Boolean>()
+		val launches =
+			List(2) {
+				session(onStart = {
+					codes += checkNotNull(it.answerFor(APP_UID)).code
+					expected += it.expects(emptySet())
+					expected += it.expects(setOf(0L, codes.last() + 1))
+					// Quick Build loads the gate twice, and only one copy has the code.
+					expected += it.expects(setOf(0L, codes.last()))
+					it.onVmAttached()
+					expected += it.expects(setOf(codes.last()))
+				})
+			}
+		launches.forEach { launch(it) }
+
+		assertThat(expected).containsExactly(false, false, true, false, false, false, true, false).inOrder()
+		assertThat(codes.toSet()).hasSize(2)
 	}
 
 	@Test
@@ -156,7 +180,7 @@ class DebugSessionTest {
 
 		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
 		assertThat(events).doesNotContain("start")
-		assertThat(session.portFor(APP_UID)).isEqualTo(0)
+		assertThat(session.answerFor(APP_UID)).isNull()
 	}
 
 	@Test
@@ -172,7 +196,7 @@ class DebugSessionTest {
 		val session = session(started = false)
 
 		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.START_FAILED))
-		assertThat(session.portFor(APP_UID)).isEqualTo(0)
+		assertThat(session.answerFor(APP_UID)).isNull()
 	}
 
 	@Test
@@ -182,7 +206,7 @@ class DebugSessionTest {
 
 		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.NOT_CONNECTED))
 		assertThat(session.state).isEqualTo(State.ENDED)
-		assertThat(session.portFor(APP_UID)).isEqualTo(0)
+		assertThat(session.answerFor(APP_UID)).isNull()
 		assertThat(session.onVmAttached()).isFalse()
 		Thread.sleep(100)
 		assertThat(app.holds).isEmpty()

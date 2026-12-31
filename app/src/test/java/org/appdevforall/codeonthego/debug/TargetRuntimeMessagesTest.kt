@@ -41,13 +41,13 @@ class TargetRuntimeMessagesTest {
 	fun `the port goes to the uid that calls, as Android names it`() {
 		val done = CompletableDeferred<Unit>()
 		scope.launch {
-			TargetRuntimeMessages.answeringPort(app, { uid -> if (uid == LAUNCHED_UID) 4711 else 0 }) { done.await() }
+			TargetRuntimeMessages.answeringPort(app, { uid -> ANSWER.takeIf { uid == LAUNCHED_UID } }) { done.await() }
 		}
 		await { hasReceiver() }
 
 		val ide = checkNotNull(ask())
-		assertThat(portFrom(ide, LAUNCHED_UID)).isEqualTo(4711)
-		assertThat(portFrom(ide, LAUNCHED_UID + 1)).isEqualTo(0)
+		assertThat(answerFrom(ide, LAUNCHED_UID)).isEqualTo(ANSWER)
+		assertThat(answerFrom(ide, LAUNCHED_UID + 1)).isEqualTo(DebugSession.Answer(0, 0))
 
 		done.complete(Unit)
 		await { !hasReceiver() }
@@ -101,15 +101,15 @@ class TargetRuntimeMessagesTest {
 		return runBlocking { answer.await() }
 	}
 
-	private fun portFrom(
+	private fun answerFrom(
 		ide: IBinder,
 		uid: Int,
-	): Int {
+	): DebugSession.Answer {
 		val request = Parcel.obtain()
 		val reply = Parcel.obtain()
 		ShadowBinder.setCallingUid(uid)
 		ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0)
-		return reply.readInt()
+		return DebugSession.Answer(reply.readInt(), reply.readLong())
 	}
 
 	private fun exit(): DebugSession.EndReply {
@@ -131,5 +131,6 @@ class TargetRuntimeMessagesTest {
 		const val ACTION_DEBUG_PORT = "org.appdevforall.codeonthego.action.DEBUG_PORT"
 		const val PACKAGE = "com.example.app"
 		const val LAUNCHED_UID = 10123
+		val ANSWER = DebugSession.Answer(port = 4711, code = -8_123_456_789_012_345)
 	}
 }

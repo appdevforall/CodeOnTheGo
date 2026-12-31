@@ -219,15 +219,16 @@ internal class JavaDebugAdapter :
 	@VisibleForTesting
 	internal fun onConnectedToVm(vm: VirtualMachine) {
 		if (vms.isNotEmpty()) {
-			// Only one VM is debugged at a time. Released first, so the app does not sit out the
-			// start gate's cap.
+			// Only one VM is debugged at a time.
 			logger.warn("Rejecting VM '{}': another VM is already attached", vm)
-			try {
-				StartGateRelease.release(vm)
-				vm.dispose()
-			} catch (e: VMDisconnectedException) {
-				logger.debug("Rejected VM already disconnected", e)
-			}
+			reject(vm)
+			return
+		}
+
+		// Before the VM is listed: a stranger must not make the app's own VM be refused as a second one.
+		if (!listenerState.client.expectsVm(StartGateRelease.codes(vm))) {
+			logger.warn("Rejecting VM '{}': no launch waits for it", vm)
+			reject(vm)
 			return
 		}
 
@@ -300,6 +301,16 @@ internal class JavaDebugAdapter :
 					}
 				}
 			}
+		}
+	}
+
+	// Released first, so the app does not sit out the start gate's cap.
+	private fun reject(vm: VirtualMachine) {
+		try {
+			StartGateRelease.release(vm)
+			vm.dispose()
+		} catch (e: VMDisconnectedException) {
+			logger.debug("Rejected VM already disconnected", e)
 		}
 	}
 

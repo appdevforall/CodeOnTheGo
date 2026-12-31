@@ -33,7 +33,7 @@ internal object TargetRuntimeMessages {
 	private val handler by lazy { Handler(HandlerThread("cotg-debug-messages").apply { start() }.looper) }
 
 	/**
-	 * Runs [block], and meanwhile answers each app that asks for the debugger's port with [portFor]
+	 * Runs [block], and meanwhile answers each app that asks for the debugger's port with [answerFor]
 	 * its uid. Without this an app gets an empty answer at once.
 	 *
 	 * A broadcast does not tell who sent it. So the answer is a Binder, which the app calls for the
@@ -41,10 +41,10 @@ internal object TargetRuntimeMessages {
 	 */
 	suspend fun <T> answeringPort(
 		context: Context,
-		portFor: (uid: Int) -> Int,
+		answerFor: (uid: Int) -> DebugSession.Answer?,
 		block: suspend () -> T,
 	): T {
-		val answer = Bundle().apply { putBinder(EXTRA_IDE, PortBinder(portFor)) }
+		val answer = Bundle().apply { putBinder(EXTRA_IDE, PortBinder(answerFor)) }
 		val receiver =
 			object : BroadcastReceiver() {
 				override fun onReceive(
@@ -83,9 +83,9 @@ internal object TargetRuntimeMessages {
 		return if (code.await() == EXIT_REFUSED) DebugSession.EndReply.REFUSED else DebugSession.EndReply.GONE
 	}
 
-	/** Its first transaction takes nothing and returns the port, or 0. An app may keep it and call it any time. */
+	/** Its first transaction takes nothing and returns the port and the code, or zeros. An app may keep it and call it any time. */
 	private class PortBinder(
-		private val portFor: (uid: Int) -> Int,
+		private val answerFor: (uid: Int) -> DebugSession.Answer?,
 	) : Binder() {
 		override fun onTransact(
 			code: Int,
@@ -95,9 +95,10 @@ internal object TargetRuntimeMessages {
 		): Boolean {
 			if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
 			val uid = getCallingUid()
-			val port = portFor(uid)
-			log.info("The app with uid {} asked for the debugger's port: {}", uid, if (port > 0) "told it" else "none")
-			reply?.writeInt(port)
+			val answer = answerFor(uid)
+			log.info("The app with uid {} asked for the debugger's port: {}", uid, if (answer != null) "told it" else "none")
+			reply?.writeInt(answer?.port ?: 0)
+			reply?.writeLong(answer?.code ?: 0)
 			return true
 		}
 	}
