@@ -214,6 +214,8 @@ class AppNameInStringsTest {
 				"idepref_devOptions_dumpLogs_summary" to 1,
 				"idepref_devOptions_enableLogsender_summary" to 1,
 				"msg_experimental_flavor" to 3,
+				"msg_experiments_saved" to 1,
+				"msg_experiments_save_failed" to 1,
 				"idepref_general_localeSelector_summary" to 1,
 				"permission_desc_storage" to 1,
 				"permission_desc_install_packages" to 1,

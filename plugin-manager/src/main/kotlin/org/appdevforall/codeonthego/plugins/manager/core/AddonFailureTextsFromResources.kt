@@ -12,6 +12,8 @@ fun Context.addonFailureTexts(): AddonFailureTexts =
 	object : AddonFailureTexts {
 		override fun missingAppClass(name: String) = getString(R.string.msg_addon_may_need_newer_app, name, getString(R.string.app_name))
 
+		override fun missingOldAppClass(name: String) = getString(R.string.msg_addon_needs_update, name, getString(R.string.app_name))
+
 		override fun missingClass(name: String) = getString(R.string.msg_addon_class_missing, name)
 	}
 
