@@ -250,7 +250,7 @@ Capabilities of the sqlite3 shell, in the server so every client has them. All a
 
 ## Not done yet
 
-Breakpoints (ADFA-7872) ran on a C107 tablet with Android 14: pausing the main thread, the countdown and failing a statement. The rollback for `full` and breakpoints on tables ran there too, and a breakpoint on a table name on a OnePlus 6T with Android 11. Breakpoints on columns and saved breakpoints ran on the C107. The choices for a locked database, the columns of bound values, changing the values, `explain_statement`, `stop_after`, `slower_than_ms`, `only_if_failed`, `min_rows` and `max_rows` ran on a OnePlus 6T (Android 11, 64-bit) and an itel A667L (Android 14, 32-bit). `undo_statement` has not run on a phone yet, nor has any of this with a database in WAL mode.
+Breakpoints (ADFA-7872) ran on a C107 tablet with Android 14: pausing the main thread, the countdown and failing a statement. The rollback for `full` and breakpoints on tables ran there too, and a breakpoint on a table name on a OnePlus 6T with Android 11. Breakpoints on columns and saved breakpoints ran on the C107. The choices for a locked database, the columns of bound values, changing the values, `explain_statement`, `stop_after`, `slower_than_ms`, `only_if_failed`, `min_rows`, `max_rows` and `undo_statement` ran on a OnePlus 6T (Android 11, 64-bit) and an itel A667L (Android 14, 32-bit). Pausing and undoing a write also ran there with a database in WAL mode. Not run on a phone: an undo inside a savepoint of the app's own, or with journal mode OFF.
 
 On devices, this module has run only as part of the whole stack, at 632bc27eb, on 2026-11-21:
 - on a Galaxy Note 20 (Android 13, arm64-v8a);
