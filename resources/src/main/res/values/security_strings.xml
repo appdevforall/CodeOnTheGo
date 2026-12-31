@@ -150,8 +150,8 @@
 		these gestures can also start Instant Hide, and unsaved changes will be lost. We found this problem on OPPO and OnePlus
 		phones. Phones made by Honor, Huawei, Motorola, realme, vivo and Xiaomi can have the same problem.
 		\n\nTap here to find out whether this phone has this problem.</string>
-	<string name="phone_gestures_row_leaves">This phone did not have this problem at the last check. If you turn on a three-finger
-		gesture in the phone\'s settings, tap here to do the check again.</string>
+	<string name="phone_gestures_row_leaves">At the last check, this phone had no three-finger gestures that can start Instant
+		Hide. If you turn on a three-finger gesture in the phone\'s settings, tap here to do the check again.</string>
 
 	<string name="phone_gestures_found_title">One more step</string>
 	<string name="phone_gestures_found_message">Instant Hide is on. The rehearsal showed that this phone has three-finger gestures,
