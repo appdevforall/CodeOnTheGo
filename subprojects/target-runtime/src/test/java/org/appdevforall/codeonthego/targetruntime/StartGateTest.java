@@ -16,7 +16,7 @@ class StartGateTest {
 
 	@Test
 	void anUnreleasedGateOpensAtTheCap() {
-		StartGate.close();
+		StartGate.close(0);
 
 		long waited = assertTimeoutPreemptively(Duration.ofSeconds(8), StartGateTest::millisToHold);
 
@@ -26,7 +26,7 @@ class StartGateTest {
 
 	@Test
 	void aReleaseFromAnotherThreadEndsTheWait() throws InterruptedException {
-		StartGate.close();
+		StartGate.close(0);
 		Thread debugger = new Thread(() -> {
 			try {
 				Thread.sleep(200);
@@ -49,7 +49,7 @@ class StartGateTest {
 	void closingResetsAnEarlierRelease() {
 		StartGate.released = true;
 
-		StartGate.close();
+		StartGate.close(0);
 
 		assertThat(StartGate.released).isFalse();
 	}

@@ -5,87 +5,61 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
-import java.util.concurrent.atomic.AtomicBoolean
+import java.security.SecureRandom
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One debug launch of an app built with the target runtime (ADFA-7162): arm the runtime, end the
- * app's process, start its activity and wait for its VM to connect, then keep the process from
- * being frozen while the VM is attached.
+ * One debug launch of an app built with the target runtime (ADFA-7720): end the app's process, start
+ * its activity, tell it the debugger's port when it asks, and wait for its VM to connect. Then keep
+ * the process from being frozen while the VM is attached.
  *
- * The runtime attaches the debugger on the next start of the app's main process when CoGo has armed
- * it. Arming starts the app if it is not running (a throwaway start, D9), so a VM that connects
- * before the arm reply is that start reading an old marker: [onVmAttached] refuses it.
- *
- * Calls into the app's process block and cannot be cancelled, only abandoned: each runs on its own
- * thread, and the next launch waits for an abandoned one before it calls again.
+ * The app asks for the port on every start, whoever started it. Only a process that starts after the
+ * old one is gone, and before a VM is attached, gets it: see [answerFor].
  */
 class DebugSession(
-	private val runtime: Runtime,
+	private val app: App,
 	private val listenPort: () -> Int,
 	private val disposeVm: () -> Unit,
 	private val startActivity: suspend () -> Boolean,
 	private val timeouts: Timeouts = Timeouts(),
-	private val abandoned: AbandonedCall = AbandonedCall(),
 ) {
-	/** The last call that was abandoned, completed when it returns. Shared by every session of one launcher. */
-	class AbandonedCall {
-		@Volatile
-		internal var done: CompletableDeferred<Unit>? = null
+	/** The installed app. */
+	interface App {
+		/** The app's uid, or null when it is not installed or was built without the target runtime. */
+		fun uid(): Int?
+
+		/** Ends the app's process, and returns when it is gone; at once when the app does not run. */
+		suspend fun end(): EndReply
+
+		/** Keeps the running process from being frozen until it is closed. Blocks. */
+		fun hold(): AutoCloseable?
 	}
 
-	/** The app's runtime provider. */
-	interface Runtime {
-		/** An unstable client of the provider, starting the app if needed, or null if it did not publish. */
-		fun acquire(): Client?
+	enum class EndReply {
+		GONE,
 
-		/** Whether the installed app declares the provider; tells a build without it from a dead start. */
-		fun isDeclared(): Boolean
-	}
-
-	/** One unstable client of the runtime provider. Its calls block. */
-	interface Client {
-		fun arm(port: Int): ArmReply
-
-		fun exit(): ExitReply
-
-		fun release()
-	}
-
-	enum class ArmReply {
-		/** The marker is written. */
-		ARMED,
-
-		/** The runtime answered but did not write the marker (a bad port or a failed write). */
-		NOT_ARMED,
-
-		/** SecurityException: CoGo is not the caller the runtime trusts, or the build is not debuggable. */
+		/** The app was built by another CoGo, and goes on. */
 		REFUSED,
-
-		/** DeadObjectException: the process died before it answered. */
-		DIED,
-	}
-
-	enum class ExitReply {
-		/** DeadObjectException, the expected reply: the process killed itself. */
-		DIED,
-
-		/** Anything else; treated as a timeout. */
-		OTHER,
 	}
 
 	data class Timeouts(
-		// Above Android's provider-publish timeout (about 10 s, times the HW multiplier), which an
-		// arm that starts the app waits out.
-		val arm: Duration = 20.seconds,
-		val exit: Duration = 5.seconds,
+		val dispose: Duration = 5.seconds,
+		// Below the 10 s after which Android gives up on a receiver that does not finish: its result
+		// would look like that of a process that is gone.
+		val end: Duration = 5.seconds,
 		// From the activity start.
 		val connect: Duration = 30.seconds,
 	)
 
-	enum class State { IDLE, ARMING, LAUNCHING, WAITING_FOR_VM, ATTACHED, ENDED }
+	/** What the launched app is told: the debugger's port, and the code by which its VM is known. */
+	data class Answer(
+		val port: Int,
+		val code: Long,
+	)
+
+	enum class State { IDLE, PREPARING, WAITING_FOR_VM, ATTACHED, ENDED }
 
 	sealed interface Result {
 		data object Attached : Result
@@ -96,17 +70,15 @@ class DebugSession(
 	}
 
 	enum class Failure {
-		/** The provider is missing, or refused CoGo. */
+		/** The app has no target runtime or refused CoGo, or CoGo does not listen for a VM. */
 		COULD_NOT_REACH,
 
-		/** A call into the app timed out, or exit did not end the process. */
+		/** The app's process did not end. */
 		DID_NOT_STOP,
-
-		/** The process died before it armed, twice. */
-		STOPPED_WHILE_STARTING,
 
 		START_FAILED,
 
+		/** The app did not ask for the port, or its VM did not connect. */
 		NOT_CONNECTED,
 	}
 
@@ -114,137 +86,85 @@ class DebugSession(
 	var state: State = State.IDLE
 		private set
 
+	@Volatile
+	private var uid: Int? = null
+
+	// Not 0, which a VM has that got no answer.
+	private val code = generateSequence(SecureRandom()::nextLong).first { it != 0L }
+
 	private val lock = Any()
-	private var attached: CompletableDeferred<Unit>? = null
-	private var keepAlive: Client? = null
-	private var keepAliveWanted = false
+	private val attached = CompletableDeferred<Unit>()
+	private var keepAlive: AutoCloseable? = null
 
 	suspend fun launch(): Result {
-		val result = withContext(NonCancellable) { armAndStart() }
-		if (result != null) return finish(Result.Failed(result))
+		withContext(NonCancellable) { prepareAndStart() }?.let { return fail(it) }
 
-		val deadline = attached ?: return finish(Result.Failed(Failure.NOT_CONNECTED))
-		val connected = withTimeoutOrNull(timeouts.connect) { deadline.await() } != null
-		if (!connected) return finish(Result.Failed(Failure.NOT_CONNECTED), keepAttached = true)
+		if (withTimeoutOrNull(timeouts.connect) { attached.await() } == null) {
+			// A VM that attached just as the wait ran out is attached: keep it. Checked under the lock
+			// that onVmAttached takes, so no VM can attach between this check and ENDED.
+			val attachedLate =
+				synchronized(lock) {
+					(state == State.ATTACHED).also { if (!it) state = State.ENDED }
+				}
+			if (!attachedLate) return fail(Failure.NOT_CONNECTED)
+		}
 		return Result.Attached
 	}
 
+	/** The answer to an app's question for the debugger's port, given its uid; null for no debugger. */
+	fun answerFor(asker: Int): Answer? {
+		if (asker != uid || state != State.WAITING_FOR_VM) return null
+		return listenPort().takeIf { it > 0 }?.let { Answer(it, code) }
+	}
+
 	/**
-	 * Called when a VM connects. Returns false for a VM to refuse: one that connects while arming
-	 * is a throwaway start. A VM that connects with no launch waiting (an icon tap soon after a
-	 * failed start) is kept.
+	 * Whether this launch waits for the VM that has just connected: one that knows its [code]. Any app
+	 * on the phone can connect to the port, but only the launched one was told the code.
 	 */
+	fun expects(codes: Set<Long>): Boolean = state == State.WAITING_FOR_VM && code in codes
+
+	/** Called when a VM connects. Returns false for a VM that this launch does not wait for. */
 	fun onVmAttached(): Boolean {
 		synchronized(lock) {
-			when (state) {
-				State.ARMING -> {
-					return false
-				}
-
-				State.LAUNCHING, State.WAITING_FOR_VM -> {
-					state = State.ATTACHED
-					keepAliveWanted = true
-					attached?.complete(Unit)
-				}
-
-				// Too late: the launch already failed and said so, and no keep-alive would hold it.
-				State.ENDED -> {
-					return false
-				}
-
-				else -> {
-					return true
-				}
-			}
+			if (state != State.WAITING_FOR_VM) return false
+			state = State.ATTACHED
 		}
+		attached.complete(Unit)
 		holdProcess()
 		return true
 	}
 
 	/** Called when the VM disconnects: the session is over. */
 	fun onVmDisconnected() {
-		synchronized(lock) {
-			if (state == State.ATTACHED) state = State.ENDED
-		}
-		releaseKeepAlive()
+		if (state == State.ATTACHED) end()
 	}
 
-	/** Ends the session: releases the keep-alive. */
+	/** Ends the session. The app goes on. */
 	fun end() {
-		synchronized(lock) { state = State.ENDED }
-		releaseKeepAlive()
+		val held =
+			synchronized(lock) {
+				state = State.ENDED
+				keepAlive.also { keepAlive = null }
+			}
+		held?.let { runCatching { it.close() } }
 	}
 
-	private suspend fun armAndStart(): Failure? {
-		abandoned.done?.let { pending ->
-			if (withTimeoutOrNull(timeouts.arm) { pending.await() } == null) return Failure.DID_NOT_STOP
+	private suspend fun prepareAndStart(): Failure? {
+		state = State.PREPARING
+		uid = app.uid() ?: return Failure.COULD_NOT_REACH
+		if (listenPort() <= 0) return Failure.COULD_NOT_REACH
+
+		// First: a VM that is paused cannot end its process, and dispose resumes it.
+		disposeOldVm()
+		when (withTimeoutOrNull(timeouts.end) { app.end() }) {
+			null -> return Failure.DID_NOT_STOP
+			EndReply.REFUSED -> return Failure.COULD_NOT_REACH
+			EndReply.GONE -> Unit
 		}
 
-		releaseKeepAlive()
-		synchronized(lock) {
-			state = State.ARMING
-			attached = CompletableDeferred()
-		}
-		// Last before the arm: dispose resumes every suspended thread, so the arm and exit reach a
-		// process that was paused at a breakpoint.
-		// Bounded: a frozen or dead process must not block it, and the arm runs regardless.
-		val disposed = call(timeouts.exit, track = false) { disposeVm() }
-		if (disposed !is Call.Returned) log.warn("Disposing the previous VM did not finish: {}", disposed)
-
-		val port = listenPort()
-		var rearmed = false
-		while (true) {
-			val client = call(timeouts.arm) { runtime.acquire() }
-			when (client) {
-				is Call.TimedOut -> {
-					return Failure.DID_NOT_STOP
-				}
-
-				is Call.Threw -> {
-					log.warn("Acquiring the runtime provider failed", client.error)
-					return Failure.COULD_NOT_REACH
-				}
-
-				is Call.Returned -> {
-					val held = client.value
-					if (held == null) {
-						if (!runtime.isDeclared()) return Failure.COULD_NOT_REACH
-						if (rearmed) return Failure.STOPPED_WHILE_STARTING
-						rearmed = true
-						continue
-					}
-					try {
-						when (val reply = armOnce(held, port)) {
-							null -> {
-								return Failure.DID_NOT_STOP
-							}
-
-							ArmReply.REFUSED, ArmReply.NOT_ARMED -> {
-								return Failure.COULD_NOT_REACH
-							}
-
-							ArmReply.DIED -> {
-								if (rearmed) return Failure.STOPPED_WHILE_STARTING
-								rearmed = true
-								continue
-							}
-
-							ArmReply.ARMED -> {
-								// The exit uses the arm's client and never re-acquires: a new acquire
-								// could start the process again, or reach the next one.
-								val exit = call(timeouts.exit) { held.exit() }
-								if (exit !is Call.Returned || exit.value != ExitReply.DIED) return Failure.DID_NOT_STOP
-							}
-						}
-					} finally {
-						runCatching { held.release() }
-					}
-				}
-			}
-			break
-		}
-
-		synchronized(lock) { state = State.LAUNCHING }
+		// Before the start, and nothing in between: the app asks before startActivity returns, and
+		// Android may restart its process by itself.
+		state = State.WAITING_FOR_VM
 		val started =
 			try {
 				startActivity()
@@ -252,114 +172,38 @@ class DebugSession(
 				log.warn("Starting the app failed", e)
 				false
 			}
-		if (!started) return Failure.START_FAILED
-		synchronized(lock) {
-			if (state == State.LAUNCHING) state = State.WAITING_FOR_VM
-		}
-		return null
+		return if (started) null else Failure.START_FAILED
 	}
 
-	private suspend fun armOnce(
-		client: Client,
-		port: Int,
-	): ArmReply? =
-		when (val reply = call(timeouts.arm) { client.arm(port) }) {
-			is Call.Returned -> {
-				reply.value
-			}
-
-			is Call.Threw -> {
-				log.warn("The arm call failed", reply.error)
-				ArmReply.REFUSED
-			}
-
-			Call.TimedOut -> {
-				null
-			}
-		}
-
-	private fun finish(
-		result: Result.Failed,
-		keepAttached: Boolean = false,
-	): Result {
-		synchronized(lock) {
-			// A VM that attached just as the wait ran out is attached: keep it. Checked under the lock
-			// that onVmAttached takes, so no VM can attach between this check and ENDED.
-			if (keepAttached && state == State.ATTACHED) return Result.Attached
-			state = State.ENDED
-			attached = null
-		}
-		releaseKeepAlive()
-		log.info("Debug launch failed: {}", result.failure)
-		return result
-	}
-
-	// The process may be frozen as a cached app while paused with CoGo in front; a held provider
-	// client keeps it out of the freezer. Off the caller's thread: the acquire blocks.
-	private fun holdProcess() {
-		thread(isDaemon = true, name = "cotg-debug-keepalive") {
-			val client = runCatching { runtime.acquire() }.getOrNull() ?: return@thread
-			val keep =
-				synchronized(lock) {
-					val wanted = keepAliveWanted && state == State.ATTACHED
-					if (wanted) keepAlive = client
-					wanted
-				}
-			if (!keep) runCatching { client.release() }
-		}
-	}
-
-	private fun releaseKeepAlive() {
-		val client =
-			synchronized(lock) {
-				keepAliveWanted = false
-				keepAlive.also { keepAlive = null }
-			}
-		client?.let { runCatching { it.release() } }
-	}
-
-	private sealed interface Call<out T> {
-		data class Returned<T>(
-			val value: T,
-		) : Call<T>
-
-		data class Threw(
-			val error: Throwable,
-		) : Call<Nothing>
-
-		data object TimedOut : Call<Nothing>
-	}
-
-	/** @param track whether a later launch waits for this call if it is abandoned */
-	private suspend fun <T> call(
-		timeout: Duration,
-		track: Boolean = true,
-		block: () -> T,
-	): Call<T> {
-		val result = CompletableDeferred<Call<T>>()
+	// On its own thread, and bounded: a frozen or dead process must not block the launch.
+	private suspend fun disposeOldVm() {
 		val done = CompletableDeferred<Unit>()
-		// Set by whichever comes first: the reply, or the caller giving up on it.
-		val claimed = AtomicBoolean(false)
-		thread(isDaemon = true, name = "cotg-runtime-call") {
-			val reply =
-				try {
-					Call.Returned(block())
-				} catch (e: Throwable) {
-					Call.Threw(e)
-				}
-			if (claimed.compareAndSet(false, true)) {
-				result.complete(reply)
-			} else {
-				// Abandoned: release a client from a late acquire.
-				((reply as? Call.Returned)?.value as? Client)?.let { runCatching { it.release() } }
-			}
+		thread(isDaemon = true, name = "cotg-debug-dispose") {
+			runCatching { disposeVm() }.onFailure { log.warn("Disposing the previous VM failed", it) }
 			done.complete(Unit)
 		}
-		val reply = withTimeoutOrNull(timeout) { result.await() }
-		if (reply != null) return reply
-		if (!claimed.compareAndSet(false, true)) return result.await()
-		if (track) abandoned.done = done
-		return Call.TimedOut
+		if (withTimeoutOrNull(timeouts.dispose) { done.await() } == null) {
+			log.warn("Disposing the previous VM did not finish")
+		}
+	}
+
+	private fun fail(failure: Failure): Result {
+		end()
+		log.info("Debug launch failed: {}", failure)
+		return Result.Failed(failure)
+	}
+
+	// The process may be frozen as a cached app while paused with CoGo in front. Off the caller's
+	// thread: it blocks.
+	private fun holdProcess() {
+		thread(isDaemon = true, name = "cotg-debug-keepalive") {
+			val hold = runCatching { app.hold() }.getOrNull() ?: return@thread
+			val keep =
+				synchronized(lock) {
+					(state == State.ATTACHED).also { if (it) keepAlive = hold }
+				}
+			if (!keep) runCatching { hold.close() }
+		}
 	}
 
 	companion object {

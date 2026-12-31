@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 import com.google.common.truth.Truth.assertThat
 import com.sun.jdi.ClassType
 import com.sun.jdi.Field
+import com.sun.jdi.LongValue
 import com.sun.jdi.ReferenceType
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
@@ -46,6 +47,27 @@ class StartGateReleaseTest {
 
 		assertThat(released).isEqualTo(1)
 		assertThat(good.count("setValue")).isEqualTo(1)
+	}
+
+	@Test
+	fun `the codes of every loaded copy are read, and a VM with none or gone has none`() {
+		fun gate(code: Long): ReferenceType {
+			val field = JdiFake.of<Field>()
+			val value = JdiFake.of<LongValue> { name, _ -> if (name == "value") code else null }
+			return JdiFake
+				.of<ClassType> { name, args ->
+					when {
+						name == "fieldByName" && args[0] == "code" -> field.proxy
+						name == "getValue" && args[0] === field.proxy -> value.proxy
+						else -> null
+					}
+				}.proxy
+		}
+		val gone = JdiFake.of<VirtualMachine> { _, _ -> throw VMDisconnectedException() }
+
+		assertThat(StartGateRelease.codes(vmWith(gate(0), gate(-42)).proxy)).containsExactly(0L, -42L)
+		assertThat(StartGateRelease.codes(vmWith().proxy)).isEmpty()
+		assertThat(StartGateRelease.codes(gone.proxy)).isEmpty()
 	}
 
 	@Test

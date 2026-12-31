@@ -24,7 +24,7 @@ class IconTextTest {
 		ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_AndroidIDE)
 
 	private val messages =
-		listOf(R.string.debug_err_editor_closed, R.string.debug_err_stopped_while_starting, R.string.debugger_state_detached)
+		listOf(R.string.debug_err_editor_closed, R.string.debugger_state_detached)
 
 	@Test
 	fun everyMessageShowsTheIconInPlaceOfItsMarker() {

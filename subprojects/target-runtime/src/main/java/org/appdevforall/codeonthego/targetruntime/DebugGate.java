@@ -11,15 +11,5 @@ final class DebugGate {
 		return (applicationFlags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
 	}
 
-	/**
-	 * @throws SecurityException
-	 *             when the app is not debuggable
-	 */
-	static void require(int applicationFlags, String op) {
-		if (!isDebuggable(applicationFlags)) {
-			throw new SecurityException(op + " is only available in a debuggable app");
-		}
-	}
-
 	private DebugGate() {}
 }

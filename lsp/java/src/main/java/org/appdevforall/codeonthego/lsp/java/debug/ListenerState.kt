@@ -9,7 +9,7 @@ import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class ListenerState(
-	// Replaced when a recreated editor connects a new client, so the port the app was armed with stays open.
+	// Replaced when a recreated editor connects a new client, so the port the app was told stays open.
 	@Volatile var client: IDebugClient,
 	val connector: SocketListeningConnector,
 	val args: Map<String, Connector.Argument>,

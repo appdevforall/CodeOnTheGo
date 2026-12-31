@@ -1,0 +1,126 @@
+package org.appdevforall.codeonthego.debug
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Parcel
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
+import org.slf4j.LoggerFactory
+
+/**
+ * CoGo's side of the two messages between it and the target runtime in an app that it built
+ * (ADFA-7720). Both are ordered broadcasts to the other's package, and neither starts an app. The
+ * names and values must match the runtime's `PortQuestion` and `ExitReceiver`.
+ */
+internal object TargetRuntimeMessages {
+	private const val ACTION_DEBUG_PORT = "org.appdevforall.codeonthego.action.DEBUG_PORT"
+	private const val EXTRA_IDE = "ide"
+
+	/** The runtime takes it only from a holder of `permission.DEBUG_APPS`, which this app's manifest declares. */
+	private const val ACTION_EXIT_APP = "org.appdevforall.codeonthego.action.EXIT_APP"
+	private const val EXIT_REFUSED = 1
+
+	private val log = LoggerFactory.getLogger(TargetRuntimeMessages::class.java)
+
+	// Not the main thread: the app waits only 500 ms for its answer, and CoGo may be busy.
+	private val handler by lazy { Handler(HandlerThread("cotg-debug-messages").apply { start() }.looper) }
+
+	/**
+	 * Runs [block], and meanwhile answers each app that asks for the debugger's port with [answerFor]
+	 * its uid. Without this an app gets an empty answer at once.
+	 *
+	 * A broadcast does not tell who sent it. So the answer is a Binder, which the app calls for the
+	 * port, and Android gives that call the app's own uid.
+	 */
+	suspend fun <T> answeringPort(
+		context: Context,
+		answerFor: (uid: Int) -> DebugSession.Answer?,
+		block: suspend () -> T,
+	): T {
+		val answer = Bundle().apply { putBinder(EXTRA_IDE, PortBinder(answerFor)) }
+		val receiver =
+			object : BroadcastReceiver() {
+				override fun onReceive(
+					context: Context,
+					intent: Intent,
+				) {
+					setResultExtras(answer)
+				}
+			}
+		val filter = IntentFilter(ACTION_DEBUG_PORT)
+		ContextCompat.registerReceiver(context, receiver, filter, null, handler, ContextCompat.RECEIVER_EXPORTED)
+		try {
+			return block()
+		} finally {
+			context.unregisterReceiver(receiver)
+		}
+	}
+
+	/** Ends the app's process, and returns when it is gone; at once when the app does not run. */
+	suspend fun exitApp(
+		context: Context,
+		packageName: String,
+	): DebugSession.EndReply {
+		val code = CompletableDeferred<Int>()
+		val result =
+			object : BroadcastReceiver() {
+				override fun onReceive(
+					context: Context,
+					intent: Intent,
+				) {
+					code.complete(resultCode)
+				}
+			}
+		val message = Intent(ACTION_EXIT_APP).setPackage(packageName).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+		context.sendOrderedBroadcast(message, null, result, handler, 0, null, null)
+		return if (code.await() == EXIT_REFUSED) DebugSession.EndReply.REFUSED else DebugSession.EndReply.GONE
+	}
+
+	/** Its first transaction takes nothing and returns the port and the code, or zeros. An app may keep it and call it any time. */
+	private class PortBinder(
+		private val answerFor: (uid: Int) -> DebugSession.Answer?,
+	) : Binder() {
+		override fun onTransact(
+			code: Int,
+			data: Parcel,
+			reply: Parcel?,
+			flags: Int,
+		): Boolean {
+			if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
+			val uid = getCallingUid()
+			val answer = answerFor(uid)
+			log.info("The app with uid {} asked for the debugger's port: {}", uid, if (answer != null) "told it" else "none")
+			reply?.writeInt(answer?.port ?: 0)
+			reply?.writeLong(answer?.code ?: 0)
+			return true
+		}
+	}
+}
+
+/** The installed app, as a debug launch needs it. */
+internal class InstalledApp(
+	private val context: Context,
+	private val packageName: String,
+) : DebugSession.App {
+	/** The target runtime's provider; the suffix must match its `TargetRuntimeInstaller`. */
+	private val authority = "$packageName.cotg-target-runtime"
+
+	override fun uid(): Int? =
+		context.packageManager
+			.resolveContentProvider(authority, 0)
+			?.applicationInfo
+			?.uid
+
+	override suspend fun end() = TargetRuntimeMessages.exitApp(context, packageName)
+
+	// Unstable: a stable reference would make Android kill CoGo when the app's process dies.
+	override fun hold(): AutoCloseable? =
+		context.contentResolver.acquireUnstableContentProviderClient(authority)?.let { client -> AutoCloseable { client.close() } }
+}

@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.sun.jdi.ClassType
+import com.sun.jdi.LongValue
 import com.sun.jdi.VirtualMachine
 import org.slf4j.LoggerFactory
 
@@ -13,8 +14,24 @@ internal object StartGateRelease {
 	/** Contract with the target runtime's `StartGate`. */
 	const val CLASS_NAME = "org.appdevforall.codeonthego.targetruntime.StartGate"
 	const val FIELD_NAME = "released"
+	const val CODE_FIELD_NAME = "code"
 
 	private val logger = LoggerFactory.getLogger(StartGateRelease::class.java)
+
+	/**
+	 * The codes in every loaded copy of the gate, empty when the VM has none. The app got its code with
+	 * the debugger's port (ADFA-7720). Never throws.
+	 */
+	fun codes(vm: VirtualMachine): Set<Long> =
+		try {
+			vm
+				.classesByName(CLASS_NAME)
+				.mapNotNull { type -> type.fieldByName(CODE_FIELD_NAME)?.let { (type.getValue(it) as? LongValue)?.value() } }
+				.toSet()
+		} catch (e: Exception) {
+			logger.warn("Could not read the start code", e)
+			emptySet()
+		}
 
 	/**
 	 * Sets `released` on every loaded class named [CLASS_NAME]: Quick Build can load it in two

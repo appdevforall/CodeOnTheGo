@@ -1,59 +1,46 @@
 package org.appdevforall.codeonthego.targetruntime;
 
+import android.annotation.TargetApi;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Binder;
-import android.os.Bundle;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
-import java.io.File;
-import java.util.concurrent.CountDownLatch;
 
 /**
- * The runtime's one component (ADFA-7162). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity, and, when CoGo has armed this start, attaches the debugger ({@link DebugStart}). Its {@link #call} is how CoGo arms and ends the process: exported, it reaches a stopped app (the call starts it) and runs on a binder thread even while the main thread is busy. Every method checks the caller with {@link CallerCheck} and serves only a debuggable build; a refusal or an unknown method throws SecurityException. The data methods always throw.
+ * The runtime's one component (ADFA-7162, ADFA-7720). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity. In a debuggable app it asks CoGo for the debugger's port ({@link PortQuestion}) and attaches when it gets one ({@link DebugStart}). It serves no data: CoGo only holds a client of it while a debugger is attached, so that Android does not freeze the paused app.
  */
 public final class TargetRuntimeInstaller extends ContentProvider {
 
-	// Contract with CoGo's debug launcher, which declares the same values.
-	// CoGo must make both calls through acquireUnstableContentProviderClient(authority) and
-	// ContentProviderClient.call, never ContentResolver.call: a stable provider reference makes
-	// ActivityManager kill CoGo when this process dies.
-
-	/** Appended to the applicationId to form this provider's authority. */
+	/** Appended to the applicationId to form this provider's authority. Contract with CoGo's debug launcher. */
 	public static final String AUTHORITY_SUFFIX = ".cotg-target-runtime";
-
-	/** Writes the JDWP marker for the next start of the main process. Arg: the port, in decimal. Reply: {@link #KEY_ARMED}. */
-	public static final String METHOD_ARM_JDWP = "armJdwp";
-
-	/** Closes the app's tasks and kills this process. The caller sees DeadObjectException instead of a reply. */
-	public static final String METHOD_EXIT_PROCESS = "exitProcess";
-
-	/** Boolean: whether {@link #METHOD_ARM_JDWP} wrote the marker. False for a port outside 1-65535 or a failed write. */
-	public static final String KEY_ARMED = "armed";
-
-	/** The one-shot marker file, in the app's data directory. */
-	public static final String MARKER_NAME = "cotg-jdwp";
-
-	/** How long after arming a start still attaches. */
-	public static final long MARKER_MAX_AGE_MS = 30_000;
 
 	private static SecurityException noData() {
 		return new SecurityException("The CoGo target runtime serves no data");
 	}
 
-	private volatile ProviderCalls calls;
+	@TargetApi(28)
+	private static void prepareDebugging(final Context context) {
+		HandlerThread messages = new HandlerThread("cotg-debug");
+		messages.start();
+		final Handler handler = new Handler(messages.getLooper());
+		// Before the question, so that CoGo can end this process from its first moment on.
+		ExitReceiver.register(context, handler);
+		DebugStart.run(new DebugStart.Ide() {
+			@Override
+			public PortAnswer ask() {
+				return PortQuestion.ask(context, handler);
+			}
 
-	/** Opens at the first call that was not refused, so one from CoGo: see {@link HiddenStartCrash}. */
-	final CountDownLatch called = new CountDownLatch(1);
-
-	@Override
-	public Bundle call(String method, String arg, Bundle extras) {
-		Bundle reply = calls().call(Binder.getCallingUid(), method, arg);
-		called.countDown();
-		return reply;
+			@Override
+			public boolean isTrusted() {
+				return IdeCheck.isTrusted(context);
+			}
+		}, JdwpAgent::attach);
 	}
 
 	@Override
@@ -75,11 +62,11 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 	public boolean onCreate() {
 		// Nothing may reach the app's start-up: an Error would crash it just like an Exception.
 		try {
-			ApplicationInfo info = getContext().getApplicationInfo();
-			if (DebugGate.isDebuggable(info.flags)) {
-				HiddenStartCrash.install(called);
+			Context context = getContext();
+			// ART can load the debugger's agent into a running app since Android 9.
+			if (Build.VERSION.SDK_INT >= 28 && DebugGate.isDebuggable(context.getApplicationInfo().flags)) {
+				prepareDebugging(context);
 			}
-			DebugStart.run(new File(info.dataDir), info.flags, System.currentTimeMillis(), JdwpAgent::attach);
 		} catch (Throwable e) {
 			RuntimeLog.w("The CoGo target runtime did not start", e);
 		}
@@ -99,18 +86,5 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 	@Override
 	public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
 		throw noData();
-	}
-
-	/** Built on the first call, not in onCreate, so an app that is never armed pays no PackageManager lookups at start-up. */
-	private ProviderCalls calls() {
-		ProviderCalls current = calls;
-		if (current == null) {
-			Context context = getContext();
-			ApplicationInfo info = context.getApplicationInfo();
-			final Context appContext = context.getApplicationContext();
-			current = new ProviderCalls(CallerCheck.forApp(context), info.flags, new File(info.dataDir), () -> ProcessExit.exit(appContext));
-			calls = current;
-		}
-		return current;
 	}
 }

@@ -76,8 +76,8 @@ public class LogSenderInstaller extends ContentProvider {
 			}
 		} catch (Exception e) {
 
-			// Android 12+ refuses a service start from the background, such as a process that a
-			// content provider call started (ADFA-7162 arms the debugger that way). No logs then.
+			// Android 12+ refuses a service start from a process that was started in the background,
+			// for example by another app's content provider call. No logs then.
 			if (VERSION.SDK_INT < VERSION_CODES.S
 					|| !(e instanceof BackgroundServiceStartNotAllowedException
 							|| e instanceof ForegroundServiceStartNotAllowedException)) {

@@ -13,8 +13,12 @@ public final class StartGate {
 	/** Contract with CoGo, which finds this class and field by name and sets it. */
 	public static volatile boolean released;
 
+	/** Contract with CoGo, which reads it after the attach: the code that came with the port. CoGo lets go of a process that has another one, because any app can connect to the port (ADFA-7720). */
+	public static volatile long code;
+
 	/** Closes the gate. Called before the attach, which also loads the class CoGo looks for. */
-	static void close() {
+	static void close(long startCode) {
+		code = startCode;
 		released = false;
 	}
 
