@@ -15,6 +15,7 @@ import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
+import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.mcp.BreakpointTools
@@ -107,7 +108,13 @@ class DebuggerStartup : ContentProvider() {
 				log = { Log.i(TAG, it) },
 			)
 		val clientLink = ClientLink(breakpoints::setClientLost)
-		val breakpointTools = BreakpointTools(breakpoints, TableConditionCheck(engine), log = { Log.i(TAG, it) })
+		val breakpointTools =
+			BreakpointTools(
+				breakpoints,
+				TableConditionCheck(engine),
+				StatementArrayQuery(engine),
+				log = { Log.i(TAG, it) },
+			)
 		val token = McpHttp.newToken()
 		val protocol =
 			McpProtocol(

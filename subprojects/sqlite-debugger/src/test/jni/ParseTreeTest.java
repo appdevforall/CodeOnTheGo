@@ -64,6 +64,7 @@ public class ParseTreeTest {
 			Object[] row = (Object[]) ((java.util.List<?>) r[1]).get(0);
 			check(row[0].equals(1L) && row[1].equals("one"), "no write was run: " + row[0] + ", " + row[1]);
 
+			arrayInMemory(app);
 			statementTrees(app, srv);
 			statementPlans(app, srv);
 			check(NativeBridge.parseTree(srv, "PRAGMA user_version", 65536) == null, "a PRAGMA has no tree");
@@ -87,6 +88,47 @@ public class ParseTreeTest {
 		System.out.println("parse tree: " + checks + " checks, " + failures + " failures");
 		if (failures > 0)
 			System.exit(1);
+	}
+
+	/** As StatementArrayQuery does it, also while the app's database is locked. */
+	static void arrayInMemory(long app) throws DebugEngineException {
+		check(Helper.exec(app, "BEGIN EXCLUSIVE") == 0, "begin");
+		int connections = ((String[]) NativeBridge.connections()[1]).length;
+		long h = NativeBridge.openServer(":memory:".getBytes(StandardCharsets.UTF_8), true);
+		check(((String[]) NativeBridge.connections()[1]).length == connections, "it is not one of the app's connections");
+		long later = System.currentTimeMillis() + 50_000;
+		NativeBridge.execute(h, "CREATE TABLE array(array_index INTEGER PRIMARY KEY, \"a\", \"b\")", new Object[0], null, 1, 0, 0, 1, later);
+		int rows = 666;
+		Object[] values = new Object[rows * 3];
+		for (int i = 0; i < rows; i++) {
+			values[i * 3] = (long) i;
+			values[i * 3 + 1] = i == 1 ? null : i == 2 ? "5" : i == 3 ? (Object) 0.5 : (Object) 5L;
+			values[i * 3 + 2] = new byte[]{(byte) i};
+		}
+		String insert = "INSERT INTO array VALUES(?,?,?)" + String.join("", java.util.Collections.nCopies(rows - 1, ",(?,?,?)"));
+		NativeBridge.execute(h, insert, values, null, 1, 0, 0, 1, later);
+		Object[] r = NativeBridge.query(h, "SELECT count(*), sum(a = 5), group_concat(DISTINCT typeof(a)), typeof(b) FROM array", new Object[0], null, 0, 10,
+				100, 100, 1000, later);
+		Object[] row = (Object[]) ((java.util.List<?>) r[1]).get(0);
+		check(row[0].equals((long) rows) && row[1].equals(rows - 3L), "the rows, and text that is no number: " + row[0] + ", " + row[1]);
+		check(row[2].equals("integer,null,text,real") && row[3].equals("blob"), "the types: " + row[2] + ", " + row[3]);
+		for (String sql : new String[]{"ATTACH 'x.db' AS x", "SELECT * FROM t"}) {
+			try {
+				NativeBridge.query(h, sql, new Object[0], null, 0, 10, 100, 100, 1000, later);
+				check(false, "was accepted: " + sql);
+			} catch (DebugEngineException e) {
+				check(true, "");
+			}
+		}
+		// BreakpointTools tells a write by this
+		r = NativeBridge.query(h, "DELETE FROM array", new Object[0], null, 0, 10, 100, 100, 1000, later);
+		check(((String[]) r[0]).length == 0, "a write has no columns");
+		NativeBridge.close(h);
+		h = NativeBridge.openServer(":memory:".getBytes(StandardCharsets.UTF_8), true);
+		r = NativeBridge.query(h, "SELECT count(*) FROM sqlite_master", new Object[0], null, 0, 10, 100, 100, 1000, later);
+		check(((Object[]) ((java.util.List<?>) r[1]).get(0))[0].equals(0L), "the next one is empty");
+		NativeBridge.close(h);
+		check(Helper.exec(app, "ROLLBACK") == 0, "rollback");
 	}
 
 	static void check(boolean ok, String what) {

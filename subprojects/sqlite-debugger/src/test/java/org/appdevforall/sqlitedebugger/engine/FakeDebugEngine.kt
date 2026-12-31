@@ -183,10 +183,10 @@ class FakeDebugEngine(
 		writable: Boolean,
 	): ServerConnection {
 		openAttempts++
-		if (appConnections.isEmpty()) {
+		if (path != ":memory:" && appConnections.isEmpty()) {
 			throw DebugEngineException(DebugEngineException.SQLITE_MISUSE, "no app connection has opened yet")
 		}
-		if (appConnections.none { it.path == path }) {
+		if (path != ":memory:" && appConnections.none { it.path == path }) {
 			throw DebugEngineException(14, "unable to open database file: $path") // SQLITE_CANTOPEN
 		}
 		openedServerConnections += path to writable

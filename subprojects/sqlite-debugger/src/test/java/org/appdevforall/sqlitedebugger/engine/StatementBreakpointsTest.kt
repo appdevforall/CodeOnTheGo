@@ -1641,4 +1641,101 @@ class StatementBreakpointsTest {
 		assertThat(old.list().single().offReason).isEqualTo("no hook")
 		assertThat(old.list().single().enabled).isTrue()
 	}
+
+	@Test(timeout = 20_000)
+	fun theArrayIsReadOncePerPauseAndNotForWhatOnlyRunsOrIsRecorded() {
+		val asked = CopyOnWriteArrayList<String>()
+		val array = StatementArray(1, 0, emptyList())
+		lateinit var breakpoints: StatementBreakpoints
+		breakpoints =
+			StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { sql ->
+				asked += sql
+				// What an app's type converter can do. It must not pause: nobody could resume this one.
+				hook.run("SELECT foo")
+				array
+			})
+		breakpoints.add(Regex("foo"))
+		hook.run("INSERT INTO bar")
+		assertThat(asked).isEmpty()
+
+		val app = thread(isDaemon = true) { hook.run("INSERT INTO foo") }
+		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+		assertThat(breakpoints.paused().single().array).isSameInstanceAs(array)
+		breakpoints.resume(breakpoints.paused().single().id, record = true, stopAfter = true)
+		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+		assertThat(breakpoints.paused().single().array).isSameInstanceAs(array)
+		breakpoints.resumeAll()
+		app.join()
+		assertThat(asked).containsExactly("INSERT INTO foo")
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.array,
+		).isNull()
+
+		asked.clear()
+		breakpoints.list().forEach { breakpoints.remove(it.id) }
+		breakpoints.add(Regex("foo"), recordIfWriteLocked = true)
+		locks.state = WRITING
+		hook.run("INSERT INTO foo")
+		assertThat(asked).isEmpty()
+		assertThat(breakpoints.recorded().statements).hasSize(2)
+
+		breakpoints.list().forEach { breakpoints.remove(it.id) }
+		locks.state = TransactionState()
+		breakpoints.add(Regex("foo"), slowerThanMs = 0)
+		hook.running = { Thread.sleep(5) }
+		val slow = thread(isDaemon = true) { hook.run("INSERT INTO foo") }
+		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+		assertThat(breakpoints.paused().single().array).isSameInstanceAs(array)
+		breakpoints.resumeAll()
+		slow.join()
+		assertThat(asked).containsExactly("INSERT INTO foo")
+	}
+
+	@Test(timeout = 20_000)
+	fun theArrayIsNotReadIfCodeOnTheGoIsGone() {
+		val asked = CopyOnWriteArrayList<String>()
+		val breakpoints =
+			StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = {
+				asked += it
+				null
+			})
+		breakpoints.add(Regex("foo"))
+		breakpoints.add(Regex("bar"), slowerThanMs = 0)
+		hook.running = { Thread.sleep(5) }
+		breakpoints.setClientLost(true)
+		hook.run("INSERT INTO foo")
+		hook.run("INSERT INTO bar")
+		assertThat(asked).isEmpty()
+
+		breakpoints.setClientLost(false)
+		for (table in listOf("foo", "bar")) {
+			val app = thread(isDaemon = true) { hook.run("INSERT INTO $table") }
+			while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+			breakpoints.resumeAll()
+			app.join()
+		}
+		assertThat(asked).containsExactly("INSERT INTO foo", "INSERT INTO bar").inOrder()
+	}
+
+	@Test(timeout = 20_000)
+	fun anArrayThatCannotBeReadDoesNotStopThePause() {
+		val logged = CopyOnWriteArrayList<String>()
+		val breakpoints =
+			StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, log = { m, _ -> logged += m }, statementArray = {
+				throw StackOverflowError()
+			})
+		breakpoints.add(Regex("foo"))
+		repeat(2) {
+			val app = thread(isDaemon = true) { hook.run("INSERT INTO foo") }
+			while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+			assertThat(breakpoints.paused().single().array).isNull()
+			breakpoints.resumeAll()
+			app.join()
+		}
+		assertThat(logged).hasSize(1)
+	}
 }

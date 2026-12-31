@@ -213,6 +213,8 @@ data class PausedStatement(
 	val canUndo: Boolean = false,
 	/** The user undid it as it was recorded. */
 	val undone: Boolean = false,
+	/** The array that this statement stores one item of; null if there is none, it is not known, or the statement was recorded. */
+	val array: StatementArray? = null,
 ) {
 	/** With [edits], by index, in place of the app's values [appArgs]. */
 	fun withEdits(
@@ -250,6 +252,7 @@ data class PausedStatement(
 			argColumns = argColumns.take(MAX_RECORDED_ARGS),
 			editedArgs = editedArgs.filterTo(mutableSetOf()) { it < MAX_RECORDED_ARGS },
 			explanation = null,
+			array = null,
 			canUndo = false,
 			outcome = outcome?.copy(error = outcome.error?.take(MAX_RECORDED_CHARS)),
 		)
@@ -306,6 +309,8 @@ class StatementBreakpoints(
 	private val save: (List<Breakpoint>) -> Unit = {},
 	private val clientWaitMs: Long = CLIENT_WAIT_MS,
 	private val locks: AppLocks = NativeAppLocks,
+	/** The array that the statement about to pause stores an item of, asked on the app's thread. Can run the app's own code. */
+	private val statementArray: (sql: String) -> StatementArray? = RoomArrayReader::current,
 ) {
 	private class Pause(
 		var statement: PausedStatement,
@@ -361,6 +366,9 @@ class StatementBreakpoints(
 	/** The same for [parameterColumns]. */
 	@Volatile private var columnsFailed = false
 
+	/** The same for [statementArray]. */
+	@Volatile private var arrayFailed = false
+
 	/** The same for [changedRows]. */
 	@Volatile private var changesFailed = false
 
@@ -387,6 +395,9 @@ class StatementBreakpoints(
 	private val started = ConcurrentHashMap<Long, Started>()
 	private val recorded = ArrayDeque<PausedStatement>()
 	private var recordedDropped = 0L
+
+	/** True on a thread while [statementArray] runs: a statement of the app's type converters then runs as without breakpoints. */
+	private val readsArray = ThreadLocal<Boolean>()
 
 	/** Open once Code on the Go or another client has been heard from in this process. */
 	private val clientKnown = CountDownLatch(1)
@@ -718,6 +729,7 @@ class StatementBreakpoints(
 		args: Array<Any?>?,
 		sqlite3: Long,
 	): Array<Any?>? {
+		if (readsArray.get() == true) return args
 		val outer = started[sqlite3]?.takeIf { isRunning(sqlite3) }
 		if (outer == null) {
 			// The one before it ended in an Error, which the hook is not told of.
@@ -779,11 +791,13 @@ class StatementBreakpoints(
 		val transaction = transactionOf(sqlite3)
 		val records = match.breakpoint.recordIfWriteLocked && transaction.writes
 		if (!records && !hasClient()) return null
+		if (!mayStop(match, records)) return null
 		// Now and not when it is asked for: only this thread can use the connection, and another one could find the database locked.
 		val described =
 			statement(database, sql, args).copy(
 				argColumns = columnsOf(sql, sqlite3, args?.size ?: 0),
 				explanation = if (records) null else explain(sql, sqlite3),
+				array = if (records) null else arrayFor(sql),
 				transaction = transaction,
 			)
 		return stop(described, match, records, sqlite3)?.also(::waitFor)
@@ -791,6 +805,12 @@ class StatementBreakpoints(
 
 	/** By id: the breakpoint can have changed since, as when the user turns on a restored one. */
 	private fun isOn(match: Match) = breakpoints.any { it.id == match.breakpoint.id && it.active }
+
+	/** False if the breakpoint was removed or turned off since it was read, so that nobody expects a pause from it, or if nobody could end one. */
+	private fun mayStop(
+		match: Match,
+		records: Boolean,
+	) = synchronized(lock) { isOn(match) && (records || !clientLost || stranded) }
 
 	/**
 	 * Begins a pause at [match], to [waitFor], or records the statement if [records]. Returns null if there is no pause.
@@ -802,9 +822,8 @@ class StatementBreakpoints(
 		sqlite3: Long,
 	): Pause? =
 		synchronized(lock) {
-			// Removed or turned off since it was read: nobody expects a pause from it any more.
-			if (!isOn(match)) return null
-			if (!records && clientLost && !stranded) return null
+			// Again: describing it took time.
+			if (!mayStop(match, records)) return null
 			val stopped =
 				statement.copy(
 					id = if (statement.id == 0L) nextPauseId++ else statement.id,
@@ -857,6 +876,7 @@ class StatementBreakpoints(
 		sqlite3: Long,
 		reported: StatementOutcome,
 	) {
+		if (readsArray.get() == true) return
 		val start = started[sqlite3] ?: return
 		if (start.nested > 0) {
 			start.nested--
@@ -926,6 +946,7 @@ class StatementBreakpoints(
 		sqlite3: Long,
 		error: String,
 	) {
+		if (readsArray.get() == true) return
 		val outcome = StatementOutcome(null, 0, error)
 		val match =
 			breakpoints.firstNotNullOfOrNull { b ->
@@ -942,6 +963,7 @@ class StatementBreakpoints(
 	): Pause? {
 		val records = match.breakpoint.recordIfWriteLocked && ended.transaction.writes
 		if (!records && !hasClient()) return null
+		if (!mayStop(match, records)) return null
 		// Only now, so that a statement that does not stop costs nothing. One that paused before it ran has them already.
 		val described =
 			if (ended.id != 0L) {
@@ -950,6 +972,7 @@ class StatementBreakpoints(
 				ended.copy(
 					argColumns = columnsOf(ended.sql, sqlite3, ended.argCount),
 					explanation = if (records) null else explain(ended.sql, sqlite3),
+					array = if (records) null else arrayFor(ended.sql),
 				)
 			}
 		return stop(described, match, records, sqlite3)
@@ -1106,6 +1129,19 @@ class StatementBreakpoints(
 		} catch (t: Throwable) {
 			StatementExplanation(null, emptyList(), t.message ?: t.toString())
 		}
+
+	private fun arrayFor(sql: String): StatementArray? {
+		readsArray.set(true)
+		return try {
+			statementArray(sql)
+		} catch (t: Throwable) {
+			if (!arrayFailed) log("could not read the array a statement is part of; logged once", t)
+			arrayFailed = true
+			null
+		} finally {
+			readsArray.set(false)
+		}
+	}
 
 	private fun columnsOf(
 		sql: String,

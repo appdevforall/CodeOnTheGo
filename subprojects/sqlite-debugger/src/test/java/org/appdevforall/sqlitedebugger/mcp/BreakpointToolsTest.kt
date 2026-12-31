@@ -8,11 +8,14 @@ import org.appdevforall.sqlitedebugger.engine.AppConnection
 import org.appdevforall.sqlitedebugger.engine.AppLocks
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ResultKind
+import org.appdevforall.sqlitedebugger.engine.StatementArray
+import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCallback
 import org.appdevforall.sqlitedebugger.engine.StatementExplanation
@@ -107,13 +110,17 @@ class BreakpointToolsTest {
 			accesses
 		}, { _, _, _ -> columns }, { _, _ -> explanation }, { _, _ -> changedRows }, onMainThread = {
 			true
-		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks)
+		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks, statementArray = { array })
 	private var columns = emptyList<ParameterColumn?>()
+	private var array: StatementArray? = null
 
 	@Volatile private var changedRows: Long? = null
 	private var explanation = StatementExplanation("SELECT", listOf(PlanStep(2, 0, "SCAN foo")), null)
 	private val log = mutableListOf<String>()
-	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
+	private val tools =
+		BreakpointTools(breakpoints, TableConditionCheck(engine), StatementArrayQuery(engine), {
+			now
+		}, { log += it }).tools().associateBy { it.name }
 
 	@After
 	fun resumeLeftovers() {
@@ -159,6 +166,67 @@ class BreakpointToolsTest {
 			if (s != null && !s.isNull("outcome")) return s
 			Thread.sleep(2)
 		}
+	}
+
+	@Test
+	fun theArrayAStatementIsPartOfCanBeQueried() {
+		array = StatementArray(3, 1, listOf(StatementArray.Row(0, listOf(1L, "a")), StatementArray.Row(1, listOf(2L, "b"))))
+		columns = listOf(ParameterColumn("foo", "id"), null)
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?, ?)", 2L, "b")
+		val s = paused().getJSONObject(0)
+		assertThat(s.getJSONObject("array").toString()).isEqualTo("""{"size":3,"index":1,"rows":2,"columns":["id","arg_1"]}""")
+		val id = s.getLong("id")
+
+		val result = QueryResult(listOf("array_index", "id"), listOf(listOf(0L, 1L), listOf(1L, 2L), listOf(2L, 3L)), 0, false)
+		val asked = mutableListOf<String>()
+		engine.answer = { path, _, sql, _ ->
+			asked += "$path $sql"
+			result
+		}
+		val answer = call("query_statement_array", "id" to id, "sql" to "SELECT * FROM array WHERE id = 1", "offset" to 1, "max_rows" to 1)
+		assertThat(answer.getJSONArray("rows").toString()).isEqualTo("[[1,2]]")
+		assertThat(answer.getLong("next_offset")).isEqualTo(2)
+		assertThat(
+			engine.queries
+				.last()
+				.second.maxRows,
+		).isEqualTo(1)
+		call("query_statement_array", "id" to id)
+		assertThat(asked).containsExactly(":memory: SELECT * FROM array WHERE id = 1", ":memory: SELECT * FROM array").inOrder()
+		assertThat(paused().length()).isEqualTo(1)
+
+		engine.answer = { _, _, _, _ -> QueryResult(emptyList(), emptyList(), 0, false) }
+		assertThat(error("query_statement_array", "id" to id, "sql" to "DELETE FROM array")).contains("must be a query")
+		engine.answer = { _, _, _, _ -> throw DebugEngineException(1, "no such column: x") }
+		val e = assertThrows(McpToolError::class.java) { call("query_statement_array", "id" to id, "sql" to "SELECT x FROM array") }
+		assertThat(e.message).isEqualTo("no such column: x")
+		assertThat(e.details!!.getInt("sqlite_code")).isEqualTo(1)
+		assertThat(error("query_statement_array", "id" to 99)).contains("not paused")
+
+		call("resume_statement", "id" to id, "record" to true)
+		val recorded = call("get_recorded_statements").getJSONArray("recorded").getJSONObject(0)
+		assertThat(recorded.has("array")).isFalse()
+	}
+
+	@Test
+	fun aQueryOfAnArrayCanBeCancelled() {
+		array = StatementArray(1, 0, listOf(StatementArray.Row(0, listOf(1L))))
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val args = JSONObject().put("id", paused().getJSONObject(0).getLong("id"))
+		val cancel = McpCancel().apply { cancel("gone") }
+		val e = assertThrows(McpToolError::class.java) { tools.getValue("query_statement_array").run(args, null, cancel) }
+		assertThat(e.details!!.getInt("sqlite_code")).isEqualTo(DebugEngineException.SQLITE_INTERRUPT)
+	}
+
+	@Test
+	fun aStatementThatIsPartOfNoArraySaysSo() {
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val s = paused().getJSONObject(0)
+		assertThat(s.isNull("array")).isTrue()
+		assertThat(error("query_statement_array", "id" to s.getLong("id"))).contains("no array")
 	}
 
 	@Test
@@ -713,7 +781,7 @@ class BreakpointToolsTest {
 	@Test
 	fun onlyListingAndExplainingAreReadOnlyAndFailingAbortingAndEditingAreDestructive() {
 		for (tool in tools.values) {
-			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement"))
+			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement", "query_statement_array"))
 			assertThat(
 				tool.destructive,
 			).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args", "undo_statement"))

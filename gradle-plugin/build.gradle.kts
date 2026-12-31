@@ -71,12 +71,29 @@ fun Test.passGradleUserHome() {
 	jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dcogo.test.gradleUserHome=$gradleUserHomePath") })
 }
 
+// Room as the apps get it, for RoomArrayRewriterTest, which rewrites its classes and runs them
+val roomAar =
+	configurations.create("roomArrayTestRoom") {
+		isCanBeConsumed = false
+		isTransitive = false
+	}
+
+dependencies {
+	add(roomAar.name, "androidx.room:room-runtime-android:${libs.versions.room.get()}@aar")
+	add(roomAar.name, "androidx.sqlite:sqlite-android:${libs.versions.androidx.sqlite.get()}@aar")
+}
+
 val sqliteReleaseApkTestClass = "org.appdevforall.codeonthego.gradle.SqliteReleaseApkTest"
 
 tasks.named<Test>("test") {
 	useJUnitPlatform()
 	stageMavenLocalRepos()
 	passGradleUserHome()
+	inputs.files(roomAar).withPropertyName("roomAar")
+	inputs
+		.file(rootProject.file("subprojects/sqlite-debugger/src/main/java/org/appdevforall/sqlitedebugger/engine/RoomArrays.java"))
+		.withPropertyName("roomArrays")
+	jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dcogo.test.room=${roomAar.asPath}") })
 	// TargetRuntimePluginTest merges the runtime's real manifest
 	inputs.file(rootProject.file("subprojects/target-runtime/src/main/AndroidManifest.xml")).withPropertyName("targetRuntimeManifest")
 	// Run by sqliteReleaseApkTest below, which builds the AARs it needs

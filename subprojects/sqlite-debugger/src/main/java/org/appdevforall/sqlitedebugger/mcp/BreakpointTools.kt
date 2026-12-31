@@ -3,10 +3,14 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.appdevforall.sqlitedebugger.StrandedCountdown
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.EarlyPragmas
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
+import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.ResultKind
+import org.appdevforall.sqlitedebugger.engine.StatementArray
+import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
 import org.appdevforall.sqlitedebugger.engine.StatementOutcome
@@ -19,12 +23,13 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The tools for breakpoints on SQL statements (ADFA-7872). None runs SQL or takes [DatabaseTools]'s lock: a
- * query can be waiting there for a lock that only a paused statement can release.
+ * The tools for breakpoints on SQL statements (ADFA-7872). None runs SQL on the app's databases or takes [DatabaseTools]'s
+ * lock: a query can be waiting there for a lock that only a paused statement can release.
  */
 class BreakpointTools(
 	private val breakpoints: StatementBreakpoints,
 	private val tableCheck: TableConditionCheck,
+	private val arrayQuery: StatementArrayQuery,
 	private val clock: () -> Long = System::currentTimeMillis,
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
@@ -196,7 +201,11 @@ class BreakpointTools(
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
-					"set_statement_args changed. outcome is null until the statement has run or failed; after resume_statement with " +
+					"set_statement_args changed. array, if not null, says that the app gave Room an array or list, of which this " +
+					"statement stores one item: size, index (from 0; null if not known), columns, and rows, how many of its items " +
+					"query_statement_array can read, up to ${StatementArray.MAX_ROWS} and about " +
+					"${StatementArray.MAX_BYTES / (1024 * 1024)} MiB. " +
+					"outcome is null until the statement has run or failed; after resume_statement with " +
 					"stop_after, or at a breakpoint with slower_than_ms, only_if_failed, min_rows or max_rows, it has ran_ms, " +
 					"error (the exception the app is about to get, or null) " +
 					"changed_rows if it is an INSERT, UPDATE or DELETE that worked, " +
@@ -245,6 +254,23 @@ class BreakpointTools(
 				idSchema("The paused statement's id, from list_breakpoints."),
 				readOnly = true,
 			) { explainStatement(it) },
+			tool(
+				"query_statement_array",
+				"Query the array a paused statement is part of",
+				"Lists or searches the items of the array that the app is storing with one call of Room, where a paused " +
+					"statement stores one of them: list_breakpoints then shows array. Room runs one statement for each item, in " +
+					"order: the items before array.index have run already. sql is one SELECT on the table " +
+					"${StatementArrayQuery.TABLE}, which has a row for each item: ${StatementArrayQuery.INDEX}, its place from 0, " +
+					"then array.columns, the values its statement binds, as the app has them: an edit made with " +
+					"set_statement_args does not show. Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
+					"The table is in a temporary in-memory database, without the app's tables, column types or collations, so " +
+					"text compares by case. Works while the database is locked. " +
+					"The result is as that of query: at most max_rows rows. ${DatabaseTools.PAGING_NOTE} ${DatabaseTools.VALUES_NOTE} " +
+					"TEXT cells are cut at ${DatabaseTools.MAX_TEXT_BYTES} bytes and BLOBs at ${DatabaseTools.MAX_BLOB_BYTES}: " +
+					DatabaseTools.CUT_CELLS_NOTE,
+				arraySchema(),
+				readOnly = true,
+			) { args, deadline, cancel -> queryArray(args, deadline, cancel) },
 			tool(
 				"set_statement_args",
 				"Change a paused statement's values",
@@ -404,6 +430,19 @@ class BreakpointTools(
 		return schema
 	}
 
+	private fun arraySchema(): JSONObject {
+		val schema = idSchema("The paused statement's id, from list_breakpoints.")
+		schema
+			.getJSONObject("properties")
+			.put("sql", prop("string", "The query. Default: SELECT * FROM ${StatementArrayQuery.TABLE}."))
+			.put("offset", prop("integer", "Rows to skip. Default 0."))
+			.put(
+				"max_rows",
+				prop("integer", "Rows to return. Default ${DatabaseTools.DEFAULT_MAX_ROWS}, at most ${DatabaseTools.MAX_ROWS}."),
+			)
+		return schema
+	}
+
 	private fun idSchema(
 		description: String,
 		required: Boolean = true,
@@ -421,11 +460,21 @@ class BreakpointTools(
 		readOnly: Boolean = false,
 		destructive: Boolean = false,
 		run: (JSONObject) -> JSONObject,
-	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = destructive, run = { args, _, _ ->
+	) = tool(name, title, description, inputSchema, readOnly, destructive) { args, _, _ -> run(args) }
+
+	private fun tool(
+		name: String,
+		title: String,
+		description: String,
+		inputSchema: JSONObject,
+		readOnly: Boolean,
+		destructive: Boolean = false,
+		run: (args: JSONObject, deadlineMs: Long?, cancel: McpCancel) -> JSONObject,
+	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = destructive, run = { args, deadline, cancel ->
 		breakpoints.clientSeen()
 		var outcome = "error"
 		try {
-			run(args).also { outcome = "ok" }
+			run(args, deadline, cancel).also { outcome = "ok" }
 		} finally {
 			log("$name: $outcome")
 		}
@@ -566,6 +615,51 @@ class BreakpointTools(
 			.put("error", explanation.error ?: JSONObject.NULL)
 	}
 
+	private fun queryArray(
+		args: JSONObject,
+		deadline: Long?,
+		cancel: McpCancel,
+	): JSONObject {
+		val id = requiredId(args)
+		val sql = if (args.isNull("sql")) "SELECT * FROM ${StatementArrayQuery.TABLE}" else stringArg(args, "sql")
+		val offset = intArg(args, "offset", 0, 0, Long.MAX_VALUE)
+		val maxRows = intArg(args, "max_rows", DatabaseTools.DEFAULT_MAX_ROWS.toLong(), 1, DatabaseTools.MAX_ROWS.toLong()).toInt()
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		val array =
+			statement.array
+				?: throw McpToolError("Statement $id is part of no array that Room was given, so there is nothing to query.")
+		if (statement.argCount > StatementArrayQuery.MAX_COLUMNS) {
+			throw McpToolError("The items of statement $id have more than ${StatementArrayQuery.MAX_COLUMNS} values, too many for a table.")
+		}
+		val limits =
+			QueryLimits(maxRows, DatabaseTools.MAX_TEXT_BYTES, DatabaseTools.MAX_BLOB_BYTES, DatabaseTools.MAX_TOTAL_BYTES)
+		val result =
+			try {
+				arrayQuery.query(
+					array,
+					StatementArrayQuery.columnsOf(statement),
+					sql,
+					offset,
+					limits,
+					deadline ?: (clock() + DatabaseTools.DEADLINE_MS),
+				) { connection, block -> cancel.onCancel { connection.interrupt() }.use { block() } }
+			} catch (e: DebugEngineException) {
+				throw McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+			}
+		// The connection can write, but what it changes is gone with the table.
+		if (result.columns.isEmpty()) throw McpToolError("sql must be a query, such as a SELECT. The array cannot be changed here.")
+		return DatabaseTools.encodeResult(result, offset)
+	}
+
+	private fun encodeArray(
+		statement: PausedStatement,
+		array: StatementArray,
+	) = JSONObject()
+		.put("size", array.size)
+		.put("index", array.index ?: JSONObject.NULL)
+		.put("rows", array.rows.size)
+		.put("columns", JSONArray(StatementArrayQuery.columnsOf(statement).take(MAX_ARGS)))
+
 	private fun setStatementArgs(args: JSONObject): JSONObject {
 		val id = requiredId(args)
 		val reset = booleanArg(args, "reset")
@@ -684,13 +778,14 @@ class BreakpointTools(
 					"fail_statement gives the app an error but does not change it back."
 			}
 		return encode(s)
+			.put("array", s.array?.let { encodeArray(s, it) } ?: JSONObject.NULL)
 			.put("can_undo", s.canUndo)
 			.put("paused_ms", clock() - s.pausedAtMs)
 			.put("pragma_warning", warning ?: JSONObject.NULL)
 	}
 
 	private fun encode(s: PausedStatement): JSONObject {
-		val args = s.args.take(MAX_ARGS).map(::sqliteValue)
+		val args = s.args.take(MAX_ARGS).map(StatementArray::valueOf)
 		val cut = JSONArray()
 		val values =
 			args.mapIndexed { i, v ->
@@ -739,15 +834,5 @@ class BreakpointTools(
 			!s.transaction.writes -> null
 			s.transaction.open -> LOCK_WARNING
 			else -> UNSAVED_WARNING
-		}
-
-	/** The value requery binds for [arg] (`SQLiteConnection.bindArguments`): it takes any object. */
-	private fun sqliteValue(arg: Any?): Any? =
-		when (arg) {
-			null, is ByteArray, is Long, is Double -> arg
-			is Float -> arg.toDouble()
-			is Int, is Short, is Byte -> (arg as Number).toLong()
-			is Boolean -> if (arg) 1L else 0L
-			else -> arg.toString()
 		}
 }

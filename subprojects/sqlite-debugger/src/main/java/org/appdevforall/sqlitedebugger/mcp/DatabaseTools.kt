@@ -160,7 +160,7 @@ class DatabaseTools internal constructor(
 				"such as 2.0 as 2)."
 
 		/** Said by the tools that return cells whose TEXT and BLOB values the server can cut. */
-		private const val CUT_CELLS_NOTE =
+		const val CUT_CELLS_NOTE =
 			"truncated_cells counts the cut cells and truncated_cell_indexes lists each as [row, column], both from 0 and " +
 				"the row relative to the rows returned; a TEXT cell has no marker of its own, and a cut BLOB is in the list too " +
 				"(it also has truncated true)."
@@ -313,6 +313,38 @@ class DatabaseTools internal constructor(
 			}
 
 		fun encodeLong(value: Long): Any = if (value > MAX_SAFE_INTEGER || value < -MAX_SAFE_INTEGER) value.toString() else value
+
+		internal fun encodeResult(
+			result: QueryResult,
+			offset: Long,
+		): JSONObject {
+			val rows = JSONArray()
+			result.rows.forEachIndexed { r, row ->
+				rows.put(JSONArray().also { a -> row.forEachIndexed { c, v -> a.put(encodeValue(v, result.isTruncated(r, c))) } })
+			}
+			val out =
+				JSONObject()
+					.put("columns", JSONArray(result.columns))
+					.put("column_types", JSONArray().also { a -> result.declaredTypes.forEach { a.put(it ?: JSONObject.NULL) } })
+					.put("rows", rows)
+					.put("storage_classes", JSONArray(result.rows.map { storageClasses(it) }))
+					.put("row_count", result.rows.size)
+					.put("offset", encodeLong(offset))
+					.put("has_more", result.hasMore)
+					.put("truncated_cells", result.truncatedCells)
+					.put("truncated_cell_indexes", truncatedCellIndexes(result))
+			if (result.hasMore) out.put("next_offset", encodeLong(offset + result.rows.size))
+			return out
+		}
+
+		/** The cut cells as `[row, column]` pairs, the row relative to the rows in [result]. */
+		private fun truncatedCellIndexes(result: QueryResult): JSONArray {
+			val out = JSONArray()
+			val columns = result.columns.size.toLong()
+			if (columns == 0L) return out
+			for (i in result.truncatedCellIndexes.sorted()) out.put(JSONArray().put((i / columns).toInt()).put((i % columns).toInt()))
+			return out
+		}
 
 		fun quoteIdentifier(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
 	}
@@ -2522,38 +2554,6 @@ class DatabaseTools internal constructor(
 			.put("sorts", c.sorts ?: JSONObject.NULL)
 			.put("auto_index_rows", c.autoIndexRows ?: JSONObject.NULL)
 			.put("vm_steps", c.vmSteps ?: JSONObject.NULL)
-
-	private fun encodeResult(
-		result: QueryResult,
-		offset: Long,
-	): JSONObject {
-		val rows = JSONArray()
-		result.rows.forEachIndexed { r, row ->
-			rows.put(JSONArray().also { a -> row.forEachIndexed { c, v -> a.put(encodeValue(v, result.isTruncated(r, c))) } })
-		}
-		val out =
-			JSONObject()
-				.put("columns", JSONArray(result.columns))
-				.put("column_types", JSONArray().also { a -> result.declaredTypes.forEach { a.put(it ?: JSONObject.NULL) } })
-				.put("rows", rows)
-				.put("storage_classes", JSONArray(result.rows.map { storageClasses(it) }))
-				.put("row_count", result.rows.size)
-				.put("offset", encodeLong(offset))
-				.put("has_more", result.hasMore)
-				.put("truncated_cells", result.truncatedCells)
-				.put("truncated_cell_indexes", truncatedCellIndexes(result))
-		if (result.hasMore) out.put("next_offset", encodeLong(offset + result.rows.size))
-		return out
-	}
-
-	/** The cut cells as `[row, column]` pairs, the row relative to the rows in [result]. */
-	private fun truncatedCellIndexes(result: QueryResult): JSONArray {
-		val out = JSONArray()
-		val columns = result.columns.size.toLong()
-		if (columns == 0L) return out
-		for (i in result.truncatedCellIndexes.sorted()) out.put(JSONArray().put((i / columns).toInt()).put((i % columns).toInt()))
-		return out
-	}
 
 	private fun rowsAsObjects(result: QueryResult): JSONArray {
 		val arr = JSONArray()

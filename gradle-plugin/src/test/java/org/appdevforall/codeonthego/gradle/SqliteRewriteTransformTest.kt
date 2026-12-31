@@ -101,6 +101,11 @@ class SqliteRewriteTransformTest {
 							"com.unknown.Row",
 							"package com.unknown; public class Row { public boolean isString(int column) { return false; } }",
 						),
+						JavaSource(
+							"androidx.room.EntityInsertAdapter",
+							"package androidx.room; public abstract class EntityInsertAdapter { protected abstract void bind(Object statement, Object item); " +
+								"public void insert(Object statement, Object[] items) { for (Object i : items) bind(statement, i); } }",
+						),
 					),
 				)
 				// left out of the AAR, as an optional class a library references and the app does not ship
@@ -194,6 +199,22 @@ class SqliteRewriteTransformTest {
 		assertThat(call.owner).isEqualTo("io/requery/android/database/sqlite/SQLiteDatabase")
 		assertThat(call.desc).isEqualTo("(Ljava/lang/String;[Ljava/lang/Object;)Landroid/database/Cursor;")
 		assertThat(q.desc).isEqualTo("(Lio/requery/android/database/sqlite/SQLiteDatabase;[Ljava/lang/String;)Ljava/lang/Object;")
+
+		// the debugger's own transform runs too, over the same library
+		val room =
+			transformedJarsWith("x/lib/$daoName.class", read = "androidx/room/EntityInsertAdapter.class").map { bytes ->
+				ClassNode().also { ClassReader(bytes).accept(it, 0) }
+			}
+		val calls =
+			room.map { adapter ->
+				adapter.methods
+					.first { it.name == "insert" }
+					.instructions
+					.filterIsInstance<MethodInsnNode>()
+					.filter { it.owner == "org/appdevforall/sqlitedebugger/engine/RoomArrays" }
+					.map { it.name }
+			}
+		assertThat(calls).contains(listOf("clear", "binding", "clear"))
 
 		// the injected helper AAR goes through the same transform: its class is rewritten to requery too
 		val helpers =

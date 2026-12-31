@@ -181,6 +181,16 @@ Every reference of these classes resolves in requery. The one member requery's o
 `execPerConnectionSQL` through the `SupportSQLiteDatabase` interface stays unsupported, and the fail rule is off for
 this package, so the build does not report it.
 
+## Room's arrays
+
+In debuggable variants, `SqliteDebuggerPlugin` registers a second transform (`RoomArrayVisitorFactory`) over Room's six
+adapter classes, those for insert, delete or update, and upsert, of Room up to 2.6 and since 2.7. Before each item it
+stores, the adapter calls the debugger's `RoomArrays` with the item and its array, so that a paused statement can show
+the array (ADFA-7872, see the sqlite-debugger README). It adds only calls, no branches. Release variants keep Room as it is.
+
+`RoomArrayRewriterTest` rewrites Room 2.8.4 and runs it. The same test passed with 2.4.3, 2.5.2, 2.6.1 and 2.7.2, by
+hand on 2026-12-31. A later Room that stores items in another way shows no array; nothing else changes.
+
 ## Checking a release APK
 
 `scripts/check-release-apk-no-sqlite-debugger.sh <apk>` fails when an APK carries the debugger (native library,
