@@ -34,6 +34,7 @@ class BuiltAppsNoticeTest {
 		val warnings = SecurityWarnings()
 		assertThat(warnings.children.map { it.javaClass })
 			.containsExactly(
+				PhoneGesturesNotice::class.java,
 				DialogsWarning::class.java,
 				ScreenReaderWarning::class.java,
 				StoppedAppNotice::class.java,
