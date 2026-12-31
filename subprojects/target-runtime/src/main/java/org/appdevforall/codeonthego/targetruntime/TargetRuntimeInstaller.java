@@ -25,6 +25,7 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 
 	@TargetApi(28)
 	private static void prepareDebugging(final Context context) {
+		// Contract with CoGo's debugger: it lets this thread go on when it ends an app that it has paused.
 		HandlerThread messages = new HandlerThread("cotg-debug");
 		messages.start();
 		final Handler handler = new Handler(messages.getLooper());

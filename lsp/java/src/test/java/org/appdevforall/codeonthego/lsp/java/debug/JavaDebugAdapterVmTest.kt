@@ -5,6 +5,7 @@ import com.sun.jdi.ClassType
 import com.sun.jdi.Field
 import com.sun.jdi.LongValue
 import com.sun.jdi.ThreadReference
+import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
 import com.sun.jdi.event.BreakpointEvent
@@ -233,6 +234,53 @@ class JavaDebugAdapterVmTest {
 		assertThat(own.count("dispose")).isEqualTo(0)
 		assertThat(adapter.vms.map { it.vm }).containsExactly(own.proxy)
 		verify(exactly = 1) { client.onAttach(any()) }
+	}
+
+	@Test
+	fun `only the threads that receive messages go on, however often the app was stopped`() {
+		fun thread(
+			name: String,
+			stops: Int,
+		) = JdiFake.of<ThreadReference> { method, _ ->
+			when (method) {
+				"name" -> name
+				"suspendCount" -> stops
+				else -> null
+			}
+		}
+		val runtime = thread("cotg-debug", stops = 2)
+		val binders = listOf(thread("Binder:4711_1", stops = 1), thread("binder:4711_2", stops = 1), thread("binder:4711_3", stops = 0))
+		val others = listOf(thread("main", stops = 2), thread("cotg-debug-keepalive", stops = 1), thread("my binder: x", stops = 1))
+		val threads = (listOf(runtime) + binders + others).map { it.proxy }
+		val adapter = JavaDebugAdapter()
+		val attached = connection(adapter, JdiFake.of<VirtualMachine> { name, _ -> if (name == "allThreads") threads else null }.proxy)
+		adapter.vms += attached
+
+		adapter.wakeForMessages(attached.client)
+
+		assertThat(runtime.count("resume")).isEqualTo(2)
+		assertThat(binders.map { it.count("resume") }).containsExactly(1, 1, 0).inOrder()
+		assertThat(others.map { it.count("resume") }).containsExactly(0, 0, 0)
+	}
+
+	@Test
+	fun `ending a paused app resumes nothing, and one that is gone is no error`() {
+		val adapter = JavaDebugAdapter()
+		val vm = JdiFake.of<VirtualMachine>()
+		val attached = connection(adapter, vm.proxy)
+		adapter.vms += attached
+
+		adapter.endClient(attached.client)
+
+		assertThat(vm.count("exit")).isEqualTo(1)
+		assertThat(vm.count("resume") + vm.count("dispose")).isEqualTo(0)
+
+		adapter.vms.clear()
+		val gone = JdiFake.of<VirtualMachine> { name, _ -> if (name == "exit") throw VMDisconnectedException() else null }
+		val last = connection(adapter, gone.proxy)
+		adapter.vms += last
+		adapter.endClient(last.client)
+		assertThat(gone.count("exit")).isEqualTo(1)
 	}
 
 	/** A client that expects only a VM that holds [code], or any VM without one. */

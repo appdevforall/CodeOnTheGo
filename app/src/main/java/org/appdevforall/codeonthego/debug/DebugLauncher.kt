@@ -102,7 +102,8 @@ object DebugLauncher {
 			DebugSession(
 				app = InstalledApp(context, packageName),
 				listenPort = JdwpOptions::activeJdwpPort,
-				disposeVm = { IDEDebugClientImpl.getInstance()?.disposeVm() },
+				wakeForMessages = { IDEDebugClientImpl.getInstance()?.wakeForMessages() },
+				endVm = { IDEDebugClientImpl.getInstance()?.endVm() },
 				startActivity = {
 					withContext(Dispatchers.Main.immediate) {
 						context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

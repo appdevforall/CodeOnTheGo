@@ -80,6 +80,19 @@ interface IDebugAdapter {
 	fun releaseStart(client: RemoteClient) {}
 
 	/**
+	 * Let only the threads go on by which the app of [client] receives messages from the IDE, so that a
+	 * paused app can be asked to exit and none of its own code runs meanwhile (ADFA-7720). Does nothing
+	 * to an app that is not paused. Blocks on JDWP: call it off the main thread.
+	 */
+	fun wakeForMessages(client: RemoteClient) {}
+
+	/**
+	 * End the app of [client], if it is still connected. Its threads stay where they are, so a paused
+	 * app runs none of its own code. Blocks on JDWP: call it off the main thread.
+	 */
+	fun endClient(client: RemoteClient) {}
+
+	/**
 	 * Detach from the VM of [client] and let it run, without ending it. Blocks on JDWP: call it off
 	 * the main thread.
 	 */
