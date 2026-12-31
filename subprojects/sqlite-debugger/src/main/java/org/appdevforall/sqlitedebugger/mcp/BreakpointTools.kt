@@ -477,7 +477,10 @@ class BreakpointTools(
 			.put("sql", prop("string", "The statement that edits the table. May be left out with reset."))
 			.put(
 				"reset",
-				prop("boolean", "First put the items, and the statement's values, back as they were when it paused. Default false."),
+				prop(
+					"boolean",
+					"First put the items, and the statement's values, back as they were when it paused, also if sql then fails. Default false.",
+				),
 			)
 		return schema
 	}
@@ -708,10 +711,11 @@ class BreakpointTools(
 		if (reset) breakpoints.resetArray(id) ?: throw notPaused(id)
 		val (statement, array) = pausedArray(id)
 		if (sql == null) return encodePaused(statement).put("changed_items", 0)
+		val ran = statement.outcome != null
 		val edit =
 			try {
 				arrayEditor.edit(
-					array.remaining(ran = statement.outcome != null),
+					array.remaining(ran),
 					StatementArrayQuery.columnsOf(statement),
 					sql,
 					deadline ?: (clock() + DatabaseTools.DEADLINE_MS),
@@ -721,12 +725,12 @@ class BreakpointTools(
 			} catch (e: StatementArrayEditor.TooLargeException) {
 				throw McpToolError(
 					"The array would be too large: at most ${StatementArray.MAX_ROWS} items not stored yet, and about " +
-						"${2 * StatementArray.MAX_BYTES / (1024 * 1024)} MiB. Nothing was changed.",
+						"${2 * StatementArray.MAX_BYTES / (1024 * 1024)} MiB. sql changed nothing.",
 				)
 			}
 		val edited =
-			breakpoints.editArray(id, array, edit.rows)
-				?: throw McpToolError("Statement $id was resumed or edited in the meantime, so nothing was changed.")
+			breakpoints.editArray(id, array, ran, edit.rows)
+				?: throw McpToolError("Statement $id was resumed or edited in the meantime, so sql changed nothing.")
 		return encodePaused(edited).put("changed_items", edit.changes)
 	}
 

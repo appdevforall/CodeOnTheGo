@@ -1761,11 +1761,11 @@ class StatementBreakpointsTest {
 		breakpoints.add(Regex("foo"))
 		var app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
 		val id = breakpoints.awaitPause().id
-		val edited = breakpoints.editArray(id, array, rows("b", "x"))!!
+		val edited = breakpoints.editArray(id, array, ran = false, rows("b", "x"))!!
 		assertThat(edited.args).containsExactly("b")
 		assertThat(edited.editedArgs).containsExactly(0)
 		assertThat(edited.array!!.edited).isTrue()
-		assertWithMessage("of an array that has changed").that(breakpoints.editArray(id, array, rows("z"))).isNull()
+		assertWithMessage("of an array that has changed").that(breakpoints.editArray(id, array, ran = false, rows("z"))).isNull()
 
 		// The row and the statement stay the same
 		assertThat(
@@ -1779,7 +1779,7 @@ class StatementBreakpointsTest {
 		assertThat(reset.args).containsExactly("a")
 		assertThat(reset.array!!.edited).isFalse()
 
-		breakpoints.editArray(id, reset.array, rows("a", "y"))
+		breakpoints.editArray(id, reset.array, ran = false, rows("a", "y"))
 		assertThat(breakpoints.paused().single().editedArgs).isEmpty()
 		breakpoints.resume(id, stopAfter = true)
 		breakpoints.awaitPause()
@@ -1788,9 +1788,10 @@ class StatementBreakpointsTest {
 
 		// Once more, now that it has run
 		val ended = breakpoints.paused().single()
-		breakpoints.editArray(id, ended.array!!, rows("q"))
+		assertWithMessage("rows from before it ran").that(breakpoints.editArray(id, ended.array!!, ran = false, rows("a", "y"))).isNull()
+		breakpoints.editArray(id, ended.array, ran = true, rows("q"))
 		assertThat(breakpoints.resetArray(id)!!.array).isSameInstanceAs(ended.array)
-		breakpoints.editArray(id, ended.array, rows("z"))
+		breakpoints.editArray(id, ended.array, ran = true, rows("z"))
 		assertThat(breakpoints.paused().single().args).containsExactly("a")
 		breakpoints.resume(id)
 		app.join()
@@ -1813,7 +1814,7 @@ class StatementBreakpointsTest {
 		var thrown: Throwable? = null
 		val app = thread(isDaemon = true) { thrown = runCatching { hook.run("INSERT INTO foo VALUES(?)", "a") }.exceptionOrNull() }
 		val id = breakpoints.awaitPause().id
-		breakpoints.editArray(id, array, emptyList())
+		breakpoints.editArray(id, array, ran = false, emptyList())
 		breakpoints.resume(id, record = true, stopAfter = true)
 		app.join()
 		assertThat(thrown).isInstanceOf(RoomArrayPlan.Skipped::class.java)
@@ -1831,7 +1832,7 @@ class StatementBreakpointsTest {
 		breakpoints.add(Regex("foo"))
 		val app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
 		val id = breakpoints.awaitPause().id
-		breakpoints.editArray(id, array, emptyList())
+		breakpoints.editArray(id, array, ran = false, emptyList())
 		breakpoints.resume(id)
 		app.join()
 		assertThat(hook.ranWith).asList().containsExactly("a")
@@ -1846,7 +1847,7 @@ class StatementBreakpointsTest {
 		hook.outcome = StatementOutcome(null, 0, "constraint")
 		var app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
 		var id = breakpoints.awaitPause().id
-		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, rows("b")) }
+		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, ran = true, rows("b")) }
 		breakpoints.resumeAll()
 		app.join()
 
@@ -1855,7 +1856,7 @@ class StatementBreakpointsTest {
 		breakpoints.add(Regex("foo"))
 		app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
 		id = breakpoints.awaitPause().id
-		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, rows("b")) }
+		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, ran = false, rows("b")) }
 		breakpoints.resumeAll()
 		app.join()
 		assertThat(applied).isEmpty()

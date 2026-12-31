@@ -191,8 +191,8 @@ the array (ADFA-7872, see the sqlite-debugger README). In the methods for an arr
 the user can edit the array: with a breakpoint on, `RoomArrays` gives Room a proxy of the statement (`RoomArrayPlan`). It adds
 only calls, no branches. Release variants keep Room as it is.
 
-`RoomArrayRewriterTest` rewrites Room 2.8.4 and runs it. The same test passed with 2.4.3, 2.5.2, 2.6.1 and 2.7.2, by
-hand on 2026-12-31. A later Room that stores items in another way shows no array; nothing else changes.
+`RoomArrayRewriterTest` rewrites Room 2.8.4 and runs it. Copies of the test, cut down to the adapters
+each version has, passed with 2.4.3, 2.5.2, 2.6.1 and 2.7.2, by hand on 2026-12-31. A later Room that stores items in another way shows no array; nothing else changes.
 
 ## Checking a release APK
 

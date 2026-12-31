@@ -601,21 +601,22 @@ class StatementBreakpoints(
 	/**
 	 * Has the app store [rows] in place of those of a paused statement's array that it has not stored yet
 	 * ([StatementArray.remaining]). The statement runs with the values of the first; without any it does not run. Returns the
-	 * statement as [edit] does, or null if it is no longer paused with this [array].
+	 * statement as [edit] does, or null if it is no longer paused with this [array], before or after it [ran].
 	 *
 	 * @throws IllegalStateException if the array cannot be edited; then nothing changes.
 	 */
 	fun editArray(
 		id: Long,
 		array: StatementArray,
+		ran: Boolean,
 		rows: List<StatementArray.Row>,
 	): PausedStatement? =
 		synchronized(lock) {
 			val pause = pauses[id] ?: return null
 			val statement = pause.statement
-			if (statement.array !== array) return null
+			// It can have run meanwhile and paused again, and then rows would store its item once more.
+			if (statement.array !== array || ran != (statement.outcome != null)) return null
 			check(array.editable && statement.outcome?.error == null)
-			val ran = statement.outcome != null
 			val values = if (ran) null else rows.firstOrNull()?.values
 			if (values != null) {
 				pause.edits =
