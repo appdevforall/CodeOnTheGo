@@ -90,6 +90,12 @@ class IDEDebugClientImpl(
 	 */
 	fun consumeNewStop() = newStop.getAndSet(false)
 
+	// Before the state: the editor reads this when the state changes. A step that ends on a breakpoint
+	// brings two events for one stop; marking the second would outlast the editor's one read.
+	private fun markNewStop() {
+		if (connectionState != DebuggerConnectionState.AWAITING_BREAKPOINT) newStop.set(true)
+	}
+
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
 
@@ -246,9 +252,19 @@ class IDEDebugClientImpl(
 		}
 	}
 
+	// Its VM kept the breakpoints of the client before this one.
+	@Volatile
+	private var takenOver: RemoteClient? = null
+
 	init {
 		register()
+		var areStored = true
 		breakpoints.begin { breakpoints ->
+			// The first call brings the stored breakpoints. Setting them replaces each one, and a running
+			// app could pass a breakpoint meanwhile.
+			val skip = areStored && takenOver != null && clientOrNull == takenOver
+			areStored = false
+			if (skip) return@begin
 
 			// if we're already connected to a client, update the client as well
 			clientOrNull?.also { client ->
@@ -291,8 +307,7 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
-		// Before the state: the editor reads this when the state changes.
-		newStop.set(true)
+		markNewStop()
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -300,8 +315,7 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
-		// Before the state: the editor reads this when the state changes.
-		newStop.set(true)
+		markNewStop()
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -340,7 +354,8 @@ class IDEDebugClientImpl(
 	) = synchronized(attachLock) {
 		logger.debug("onTakeOver: client={}, stop={}", client, stop)
 
-		// No breakpoints are sent: the VM has them, and this client's own may not be loaded yet.
+		// Before the client: the stored breakpoints may load now, and the VM has them already.
+		takenOver = client
 		clients += client
 		restoreDebugeePackage()
 		when (stop) {
