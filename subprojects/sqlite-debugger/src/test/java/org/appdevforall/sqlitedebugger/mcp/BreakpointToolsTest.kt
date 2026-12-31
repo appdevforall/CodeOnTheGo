@@ -191,6 +191,7 @@ class BreakpointToolsTest {
 		val answer = call("query_statement_array", "id" to id, "sql" to "SELECT * FROM array WHERE id = 1", "offset" to 1, "max_rows" to 1)
 		assertThat(answer.getJSONArray("rows").toString()).isEqualTo("[[1,2]]")
 		assertThat(answer.getLong("next_offset")).isEqualTo(2)
+		assertThat(answer.getInt("items_left_out")).isEqualTo(1)
 		assertThat(
 			engine.queries
 				.last()

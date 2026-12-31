@@ -273,7 +273,10 @@ class BreakpointTools(
 					"Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
 					"The table is in a temporary in-memory database, without the app's tables, column types or collations, so " +
 					"text compares by case. Works while the database is locked. " +
-					"The result is as that of query: at most max_rows rows. ${DatabaseTools.PAGING_NOTE} ${DatabaseTools.VALUES_NOTE} " +
+					"items_left_out is how many items the table lacks: null ones, those that could not be read and those past the " +
+					"limits of array.rows. " +
+					"The rest is as in the result of query: at most max_rows rows. " +
+					"${DatabaseTools.PAGING_NOTE} ${DatabaseTools.VALUES_NOTE} " +
 					"TEXT cells are cut at ${DatabaseTools.MAX_TEXT_BYTES} bytes and BLOBs at ${DatabaseTools.MAX_BLOB_BYTES}: " +
 					DatabaseTools.CUT_CELLS_NOTE,
 				arraySchema(),
@@ -696,7 +699,7 @@ class BreakpointTools(
 			}
 		// The connection can write, but what it changes is gone with the table.
 		if (result.columns.isEmpty()) throw McpToolError("sql must be a query, such as a SELECT. edit_statement_array changes the array.")
-		return DatabaseTools.encodeResult(result, offset)
+		return DatabaseTools.encodeResult(result, offset).put("items_left_out", array.size - array.rows.size)
 	}
 
 	private fun pausedArray(id: Long): Pair<PausedStatement, StatementArray> {
