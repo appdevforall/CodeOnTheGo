@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.os.bundleOf
 import androidx.core.text.HtmlCompat
@@ -107,7 +108,10 @@ class DebugAppActivity : IDEActivity() {
 		// Before the answer, which can run the launch up to its first failure: a dialog shown on this
 		// screen would close with it. DebugLauncher shows none on a finishing screen.
 		finish()
-		DebugAppCard.answer(request, debug)
+		if (!DebugAppCard.answer(request, debug) && debug) {
+			val message = getString(R.string.debug_err_editor_closed, getString(R.string.app_name))
+			Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+		}
 	}
 
 	private fun render(state: DebugAppState) {

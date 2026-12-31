@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 
 /** The Debug app card and the launch that waits for it (ADFA-7162). */
 @RunWith(RobolectricTestRunner::class)
@@ -76,6 +77,20 @@ class DebugAppCardLaunchTest {
 		assertThat(await { first.isCompleted }).isTrue()
 		assertThat(runBlocking { first.await() }).isFalse()
 		assertThat(second.isCompleted).isFalse()
+	}
+
+	@Test
+	fun `Debug now on a card that no launch waits for says what to do`() {
+		// As Android restores it after CoGo's process was killed while Settings was in front.
+		val restored = Intent(app, DebugAppActivity::class.java).putExtra(DebugAppActivity.EXTRA_PACKAGE, "com.example")
+		val controller = Robolectric.buildActivity(DebugAppActivity::class.java, restored).setup()
+
+		controller.get().findViewById<View>(R.id.cancel).performClick()
+		assertThat(ShadowToast.getLatestToast()).isNull()
+
+		controller.get().findViewById<View>(R.id.debugNow).performClick()
+		assertThat(ShadowToast.getTextOfLatestToast()).contains("tap Debug")
+		controller.destroy()
 	}
 
 	private fun launchUntilCard(): Deferred<Boolean> {

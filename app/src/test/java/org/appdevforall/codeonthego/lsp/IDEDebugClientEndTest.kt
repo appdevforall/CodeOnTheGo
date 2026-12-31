@@ -1,0 +1,72 @@
+package org.appdevforall.codeonthego.lsp
+
+import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
+import org.appdevforall.codeonthego.lsp.debug.RemoteClient
+import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.projects.IProjectManager
+import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
+import org.appdevforall.codeonthego.viewmodel.DebuggerViewModel
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** The end of the app before a debug launch, as the editor's debug client sees it (ADFA-7720). */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = IDEDebugClientEndTest.TestApp::class)
+class IDEDebugClientEndTest {
+	open class TestApp : BaseApplication()
+
+	private val adapter = mockk<IDebugAdapter>(relaxed = true)
+	private val state = MutableStateFlow(DebuggerConnectionState.DETACHED)
+	private val viewModel =
+		mockk<DebuggerViewModel>(relaxed = true) {
+			every { connectionState } returns state
+			every { setConnectionState(any()) } answers { state.value = firstArg() }
+		}
+	private lateinit var client: IDEDebugClientImpl
+
+	@Before
+	fun setUp() {
+		mockkObject(IProjectManager.Companion, DebugLauncher)
+		every { IProjectManager.getInstance() } returns mockk(relaxed = true) { every { projectDir } returns File("/p") }
+		client = IDEDebugClientImpl(viewModel)
+	}
+
+	@After
+	fun tearDown() {
+		client.unregister()
+		unmockkAll()
+	}
+
+	@Test
+	fun `an app that was ended is detached although no disconnect event comes, and the next one attaches`() {
+		val dead = session()
+		client.onAttach(dead)
+
+		client.endVm()
+
+		verify { adapter.endClient(dead) }
+		assertThat(state.value).isEqualTo(DebuggerConnectionState.DETACHED)
+
+		val next = session()
+		client.onAttach(next)
+		assertThat(client.clientOrNull).isSameInstanceAs(next)
+		assertThat(state.value).isEqualTo(DebuggerConnectionState.ATTACHED)
+	}
+
+	/** Two sessions of one app have the same values. */
+	private fun session() = RemoteClient("app", "1", RemoteClientCapabilities(true, true, true, true, true, true), adapter)
+}

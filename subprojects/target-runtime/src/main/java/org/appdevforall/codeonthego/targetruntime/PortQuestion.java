@@ -39,7 +39,12 @@ final class PortQuestion {
 		BroadcastReceiver result = new BroadcastReceiver() {
 			@Override
 			public void onReceive(Context receiverContext, Intent intent) {
-				answer.set(callIde(getResultExtras(false)));
+				try {
+					answer.set(callIde(getResultExtras(false)));
+				} catch (RuntimeException e) {
+					// It must not crash the user's app: without CoGo on the phone, any app can answer.
+					RuntimeLog.w("Could not read CoGo's answer", e);
+				}
 				answered.countDown();
 			}
 		};

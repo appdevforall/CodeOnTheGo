@@ -249,6 +249,22 @@ class JavaDebugAdapterVmTest {
 		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
 	}
 
+	@Test
+	fun `ending an app unlists a VM that was gone before it was listed, or it blocks every later one`() {
+		val client = clientOf()
+		val adapter = adapterWith(client)
+		// Its disconnect event came before the VM was listed, so no other follows.
+		val gone = JdiFake.of<VirtualMachine> { name, _ -> if (name == "exit") throw VMDisconnectedException() else null }
+		val dead = connection(adapter, gone.proxy)
+		adapter.vms += dead
+
+		adapter.endClient(dead.client)
+		val next = quietVm()
+		adapter.onConnectedToVm(next.proxy)
+
+		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
+	}
+
 	/** A client that expects only a VM that holds [code], or any VM without one. */
 	private fun clientOf(code: Long? = null) =
 		mockk<IDebugClient>(relaxed = true) {
@@ -324,7 +340,7 @@ class JavaDebugAdapterVmTest {
 	}
 
 	@Test
-	fun `releaseStart reaches the client's own VM when another session's client is equal`() {
+	fun `releaseStart reaches the client's own VM when another session of the app is listed`() {
 		val adapter = JavaDebugAdapter()
 		val earlier = Gate()
 		val later = Gate()
@@ -332,7 +348,8 @@ class JavaDebugAdapterVmTest {
 		val current = connection(adapter, later.vm().proxy)
 		adapter.vms += stale
 		adapter.vms += current
-		assertThat(current.client).isEqualTo(stale.client)
+		// Equal values, but two clients: one session must not pass for the other.
+		assertThat(current.client).isNotEqualTo(stale.client)
 
 		adapter.releaseStart(current.client)
 

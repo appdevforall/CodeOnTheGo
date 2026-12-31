@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.os.BadParcelableException;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -34,6 +35,23 @@ public class MessagesTest {
 	private final Application app = RuntimeEnvironment.getApplication();
 	private final HandlerThread thread = new HandlerThread("messages");
 	private int exits;
+
+	@Test
+	public void anAnswerThatCannotBeReadIsNoPortAndNoCrash() throws Exception {
+		Bundle answer = new Bundle();
+		answer.putBinder(PortQuestion.EXTRA_IDE, new Binder() {
+			@Override
+			protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+				throw new BadParcelableException("not CoGo");
+			}
+		});
+		answerWith(answer);
+
+		assertThat(askOffTheMainThread(app).hasPort()).isFalse();
+		// An exception that escapes ends the thread here, and the whole app on a phone.
+		thread.join(200);
+		assertThat(thread.isAlive()).isTrue();
+	}
 
 	@Test
 	public void anAnswerWithoutABinderIsNoPort() throws Exception {

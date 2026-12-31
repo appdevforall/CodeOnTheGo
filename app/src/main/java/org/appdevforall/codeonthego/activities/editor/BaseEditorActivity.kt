@@ -790,13 +790,13 @@ abstract class BaseEditorActivity :
 		packageName: String,
 		debug: Boolean = false,
 	) {
-		val context = this
+		// A debug launch waits on the Debug app card while Settings is in front, and a theme or locale
+		// change there recreates this activity: the app scope outlives it, and must not hold it.
+		val scope = if (debug) IDEApplication.instance.coroutineScope else activityScope
+		val context = if (debug) applicationContext else this
 		val performLaunch = {
-			// A debug launch waits on the Debug app card while Settings is in front, and a theme or
-			// locale change there recreates this activity: the app scope outlives it.
-			val scope = if (debug) IDEApplication.instance.coroutineScope else activityScope
+			debuggerViewModel.debugeePackage = packageName
 			scope.launch(Dispatchers.Main.immediate) {
-				debuggerViewModel.debugeePackage = packageName
 				IntentUtils.launchApp(
 					context = context,
 					packageName = packageName,
@@ -1794,6 +1794,9 @@ abstract class BaseEditorActivity :
 			}
 
 			WADBConnectionViewModel.ConnectionStatus.Paired -> {
+				// Debugging does not need the pairing: never hide an attached session behind it.
+				if (debuggerViewModel.connectionState.value >= DebuggerConnectionState.ATTACHED) return
+
 				// show debugger UI after pairing is successful
 				bottomSheetViewModel.setSheetState(
 					sheetState = BottomSheetBehavior.STATE_EXPANDED,
@@ -1893,7 +1896,8 @@ abstract class BaseEditorActivity :
 
 	protected open fun onDebuggerConnectionStateChanged(state: DebuggerConnectionState) {
 		log.debug("onDebuggerConnectionStateChanged: {}", state)
-		if (state == DebuggerConnectionState.ATTACHED) {
+		// Not only ATTACHED: with a breakpoint right after the attach, the stop can be the first state seen.
+		if (state >= DebuggerConnectionState.ATTACHED) {
 			ensureDebuggerServiceBound()
 		}
 
