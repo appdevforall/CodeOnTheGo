@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:orientation="vertical">
+
+	<com.google.android.material.appbar.MaterialToolbar
+		android:id="@+id/toolbar"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		app:navigationIcon="?attr/homeAsUpIndicator"
+		app:navigationContentDescription="@string/abc_action_bar_up_description" />
+
+	<ScrollView
+		android:layout_width="match_parent"
+		android:layout_height="match_parent">
+
+		<LinearLayout
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:orientation="vertical"
+			android:paddingHorizontal="16dp"
+			android:paddingBottom="24dp">
+
+			<TextView
+				style="@style/PhoneGesturesTitle"
+				android:text="@string/phone_gestures_title" />
+
+			<TextView
+				android:id="@+id/status"
+				style="@style/PhoneGesturesText"
+				android:textColor="@color/security_warning"
+				android:textStyle="bold" />
+
+			<TextView
+				style="@style/PhoneGesturesText"
+				android:text="@string/phone_gestures_problem" />
+
+			<TextView
+				style="@style/PhoneGesturesHeading"
+				android:text="@string/phone_gestures_check_heading" />
+
+			<TextView
+				style="@style/PhoneGesturesText"
+				android:text="@string/phone_gestures_check_text" />
+
+			<TextView
+				android:id="@+id/check_box"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="12dp"
+				android:background="@drawable/phone_gestures_box"
+				android:gravity="center"
+				android:minHeight="180dp"
+				android:padding="16dp"
+				android:text="@string/phone_gestures_check_box"
+				android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+			<TextView
+				android:id="@+id/check_result"
+				style="@style/PhoneGesturesText"
+				android:accessibilityLiveRegion="polite"
+				android:textStyle="bold"
+				android:visibility="gone" />
+
+			<TextView
+				style="@style/PhoneGesturesHeading"
+				android:text="@string/phone_gestures_steps_heading" />
+
+			<TextView
+				android:id="@+id/steps"
+				style="@style/PhoneGesturesText" />
+
+			<com.google.android.material.button.MaterialButton
+				android:id="@+id/open_settings"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="16dp"
+				android:text="@string/phone_gestures_open_settings" />
+
+			<com.google.android.material.button.MaterialButton
+				android:id="@+id/more"
+				style="@style/Widget.Material3.Button.OutlinedButton"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/phone_gestures_more" />
+
+			<LinearLayout
+				android:id="@+id/details"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:orientation="vertical"
+				android:visibility="gone" />
+		</LinearLayout>
+	</ScrollView>
+</LinearLayout>

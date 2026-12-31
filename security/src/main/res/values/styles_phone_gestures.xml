@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The page about the phone's own three-finger gestures (ADFA-6510). -->
+<resources>
+	<style name="PhoneGesturesText">
+		<item name="android:layout_width">match_parent</item>
+		<item name="android:layout_height">wrap_content</item>
+		<item name="android:layout_marginTop">8dp</item>
+		<item name="android:textAppearance">?attr/textAppearanceBodyLarge</item>
+	</style>
+
+	<style
+		name="PhoneGesturesTitle"
+		parent="PhoneGesturesText">
+		<item name="android:accessibilityHeading">true</item>
+		<item name="android:textAppearance">?attr/textAppearanceHeadlineSmall</item>
+	</style>
+
+	<style
+		name="PhoneGesturesHeading"
+		parent="PhoneGesturesText">
+		<item name="android:layout_marginTop">24dp</item>
+		<item name="android:accessibilityHeading">true</item>
+		<item name="android:textAppearance">?attr/textAppearanceTitleLarge</item>
+	</style>
+
+	<style
+		name="PhoneGesturesCaption"
+		parent="PhoneGesturesText">
+		<item name="android:layout_marginTop">16dp</item>
+		<item name="android:textAppearance">?attr/textAppearanceTitleMedium</item>
+	</style>
+</resources>

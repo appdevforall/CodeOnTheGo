@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.security
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.PointF
+import android.os.Build
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import kotlin.math.abs
@@ -46,8 +47,9 @@ object GestureDetectorHelper {
 	const val MAX_TAP_DURATION_MS = 600L
 	const val MAX_TAP_DRIFT_DP = 50f
 
-	// A tap that the phone takes away: twice Android's own touch slop, so a swipe that has begun is no tap.
-	const val MAX_TAKEN_TAP_DRIFT_DP = 16f
+	// A tap that the phone takes away: Android's own touch slop. An itel A667L waits for its three-finger
+	// screenshot swipe and takes the touch 10 dp into it, which is no tap.
+	const val MAX_TAKEN_TAP_DRIFT_DP = 8f
 
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
@@ -188,8 +190,9 @@ object GestureDetectorHelper {
 	 * A phone with three-finger gestures of its own, such as a screenshot swipe, can take the touch away as
 	 * the third finger lands: the app gets a cancel and never sees the fingers lift. So a cancel ends a tap
 	 * too, while all three fingers are still down within [MAX_TAKEN_TAP_DRIFT_DP] of where they landed. The
-	 * app can't tell such a tap from the start of the phone's gesture, so that counts too. A cancel after a
-	 * swipe has begun does not count, and neither does one with fewer fingers, as when a palm is rejected.
+	 * app can't tell such a tap from the start of the phone's gesture, so that counts too, and so does a palm
+	 * that the phone rejects while three parts of it rest there. A cancel after a finger has moved farther
+	 * does not count, nor one with fewer fingers.
 	 */
 	class ThreeFingerTapDetector(
 		private val context: Context,
@@ -201,6 +204,10 @@ object GestureDetectorHelper {
 
 		// One touch is one tap, whatever a phone that rewrites the events sends after the one that counted.
 		private var counted = false
+
+		/** Whether the last tap ended in a cancel: this phone takes the touch away for a gesture of its own. */
+		var taken = false
+			private set
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
@@ -244,6 +251,7 @@ object GestureDetectorHelper {
 		private fun end(event: MotionEvent): Boolean {
 			if (counted || driftExceeded || event.eventTime - event.downTime > MAX_TAP_DURATION_MS) return false
 			counted = true
+			taken = event.actionMasked == MotionEvent.ACTION_CANCEL
 			onDetected(event.eventTime)
 			return true
 		}
@@ -264,12 +272,18 @@ object GestureDetectorHelper {
 
 		/**
 		 * Where a finger is on the screen, not in the view: up to Android 15, ViewGroup shifts every event into
-		 * the child's coordinates but a cancel. The rehearsal's view is below a title bar.
+		 * the child's coordinates but a cancel. The rehearsal's view is below a title bar. Android 9 tells the
+		 * first finger's place only. Its distance from the view's holds for the others while the window is not
+		 * scaled, as a phone's own small floating window is.
 		 */
 		private fun screenPoint(
 			event: MotionEvent,
 			index: Int,
-		) = PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
+		) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			PointF(event.getRawX(index), event.getRawY(index))
+		} else {
+			PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
+		}
 	}
 
 	/**

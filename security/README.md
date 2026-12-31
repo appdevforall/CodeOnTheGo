@@ -92,10 +92,11 @@ any IDE screen since the app started, for a screen that tracks three or four poi
 Some phones have three-finger gestures of their own, such as a screenshot swipe or split screen, and take the touch
 away from the app as the third finger lands (seen on an OPPO CPH2471, ColorOS). The app gets a cancel and never sees
 the fingers lift, so the detector counts that cancel as the tap: hide, exit and the rehearsal work with the phone's
-gestures on. It counts only while all three fingers are still down within 16 dp of where they landed, so a phone that
-waits for the swipe before it takes the touch does not hide by it, and neither does a palm. The price is that on a
-phone that takes the touch at once, the phone's own three-finger gesture, made over the IDE, hides too, and made twice
-in a row over the game, exits.
+gestures on. It counts only while all three fingers are still down within 8 dp of where they landed, so a phone that waits
+for the swipe before it takes the touch does not hide by it (an itel A667L takes it 10 dp into the swipe). The price is
+that on a phone that takes the touch at once (the OPPO, and a OnePlus 6T with its three-finger screenshot on), the
+phone's own three-finger gesture, made over the IDE, hides too, and made twice in a row over the game, exits. A palm
+that the phone rejects while three parts of it rest on the screen hides as well.
 A phone could also keep the third finger from the app altogether. No API tells, so Instant Hide turns on only once the
 user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
@@ -369,6 +370,16 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   hides or wipes. The feature turns on only when the rehearsal is finished (`Rehearsal`, in `:app`), so nothing
   that turning it on does (telemetry, clones, the offer to delete outside projects) happens before. A user who
   leaves the rehearsal finds the switch off, and Settings says why; one whose app is killed there finds it off.
+- **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger
+  lands, each of them hides too. A row on the Security page says what is known about this phone, in this order: what
+  the last rehearsed or checked three-finger tap showed (did it end in a cancel?), whether a maker's own setting says
+  the gesture is on, and whether the maker is known for such gestures. The row opens `PhoneGesturesActivity`, which runs
+  the check with the real detector and shows the steps for this maker; pictures and the other makers' steps come
+  only when asked for. After a rehearsal in which the phone took the tap, Settings says so and offers that page.
+  Tested phones that take the touch: OPPO CPH2471 (ColorOS 12.1, on by default there) and OnePlus 6T (OxygenOS 11, off
+  as found). An itel A667L waits for the swipe, so it has no problem. The other makers' steps come from help
+  pages and are marked as not tried. The pictures were taken on the two tested phones; add a maker with its pictures
+  in `PhoneGestures.Maker`.
 
 ## Launcher shortcuts (ADFA-7375)
 
@@ -524,6 +535,8 @@ While either feature is armed, a tap beside an open popup closes the popup as th
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
+| `PhoneGestures.kt` | What is known about this phone's own three-finger gestures: makers, settings, last tap (unit-tested). |
+| `PhoneGesturesActivity.kt` | The page that checks this phone for them and shows how to turn them off (unit-tested). |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
 | `SecurityController.kt` | One activity's three-finger tap, wipe circle and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |

@@ -38,6 +38,11 @@ class HidePracticeActivity :
 					ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 			}
 		setContentView(overlay)
-		overlay.startPractice(onRecognized = { setResult(RESULT_OK) }) { finish() }
+		overlay.startPractice(
+			onRecognized = {
+				PhoneGestures.record(overlay.phoneTookTap)
+				setResult(RESULT_OK)
+			},
+		) { finish() }
 	}
 }
