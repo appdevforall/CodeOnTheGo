@@ -8,6 +8,8 @@ import com.sun.jdi.LongValue
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
+import com.sun.jdi.event.BreakpointEvent
+import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.BreakpointRequest
 import com.sun.jdi.request.EventRequest
@@ -280,11 +282,18 @@ class JavaDebugAdapterVmTest {
 		assertThat(System.nanoTime() - start).isLessThan(5_000_000_000)
 		val next = quietVm()
 		adapter.onConnectedToVm(next.proxy)
+		val late: (String, Array<out Any?>) -> Any? = { name, _ -> if (name == "virtualMachine") vm.proxy else null }
+		adapter.breakpointEvent(JdiFake.of<BreakpointEvent>(late).proxy)
+		assertThat(adapter.stepEvent(JdiFake.of<StepEvent>(late).proxy)).isTrue()
 		stuck.countDown()
 		adapter.vmDisconnectEvent(JdiFake.of<VMDisconnectEvent> { name, _ -> if (name == "virtualMachine") vm.proxy else null }.proxy)
 
 		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
-		verify(exactly = 0) { client.onDisconnect(any()) }
+		verify(exactly = 0) {
+			client.onDisconnect(any())
+			client.onBreakpointHit(any())
+			client.onStep(any())
+		}
 		val deadline = System.nanoTime() + 5_000_000_000
 		while (vm.count("dispose") == 0 && System.nanoTime() < deadline) Thread.sleep(10)
 		assertThat(vm.count("dispose")).isEqualTo(1)

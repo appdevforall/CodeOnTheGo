@@ -49,10 +49,12 @@ class RunDuringDebugLaunchTest {
 
 	@Test
 	fun `a build that runs can still be cancelled`() {
-		Lookup.getDefault().update(BuildService.KEY_BUILD_SERVICE, FakeBuildService(busyAtRead = { true }, userVisible = true))
+		val build = FakeBuildService(busyAtRead = { true }, userVisible = true)
+		Lookup.getDefault().update(BuildService.KEY_BUILD_SERVICE, build)
 
 		runBlocking { QuickRunAction(ApplicationProvider.getApplicationContext(), 0).execAction(data) }
 
+		assertThat(build.cancels).isEqualTo(1)
 		verify(exactly = 0) { activity.flashError(R.string.debug_err_launch_running) }
 	}
 

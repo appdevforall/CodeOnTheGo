@@ -74,6 +74,8 @@ object DebugLauncher {
 			showFailure(context, packageName, message)
 			return false
 		} finally {
+			// Not when the launch failed before it touched the app that is debugged already.
+			if (current?.state == DebugSession.State.ENDED) TargetRuntimeMessages.forgetApp()
 			launching.unlock()
 		}
 	}
@@ -127,7 +129,6 @@ object DebugLauncher {
 				TargetRuntimeMessages.answeringPort(context, session::answerFor) { session.launch() }
 			}
 		if (result is DebugSession.Result.Failed) {
-			TargetRuntimeMessages.forgetApp()
 			// Only COULD_NOT_REACH takes the app name; the other messages ignore the extra argument.
 			val message = context.getString(messageOf(result.failure), context.getString(R.string.app_name))
 			showFailure(context, packageName, message)

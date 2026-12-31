@@ -14,6 +14,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +110,27 @@ class DebugAppCardLaunchTest {
 		assertThat(runBlocking { launch.await() }).isFalse()
 		assertThat(ShadowToast.getTextOfLatestToast()).contains("could not reach the app")
 		assertThat(DebugLauncher.isLaunching).isFalse()
+	}
+
+	@Test
+	fun `a launch that fails early leaves the debugged app alone, and a session that has ended forgets its app`() {
+		mockkObject(DebugAppCard, TargetRuntimeMessages)
+		every { DebugAppCard.shouldShow(any(), any()) } returns false
+		val session = mockk<DebugSession>(relaxed = true)
+		val current = DebugLauncher::class.java.getDeclaredField("current").apply { isAccessible = true }
+		current.set(null, session)
+		try {
+			for ((state, times) in listOf(DebugSession.State.ATTACHED to 0, DebugSession.State.ENDED to 1)) {
+				every { session.state } returns state
+				// The app is not installed here, so the launch fails before it touches the session.
+				val launch = scope.async { DebugLauncher.launch(context, "com.example") }
+				assertThat(await { launch.isCompleted }).isTrue()
+				verify(exactly = times) { TargetRuntimeMessages.forgetApp() }
+			}
+			verify(exactly = 0) { session.end() }
+		} finally {
+			current.set(null, null)
+		}
 	}
 
 	@Test
