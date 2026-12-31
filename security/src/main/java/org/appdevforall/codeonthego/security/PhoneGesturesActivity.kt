@@ -127,15 +127,13 @@ class PhoneGesturesActivity :
 	}
 
 	private fun showSteps() {
-		findViewById<TextView>(R.id.steps).text = steps(maker)
+		findViewById<TextView>(R.id.steps).text =
+			when {
+				maker == null -> getString(ResR.string.phone_gestures_steps_other)
+				maker.tested -> getString(maker.steps)
+				else -> getString(maker.steps) + "\n\n" + getString(ResR.string.phone_gestures_steps_untested, maker.label)
+			}
 	}
-
-	private fun steps(maker: PhoneGestures.Maker?): String =
-		when {
-			maker == null -> getString(ResR.string.phone_gestures_steps_other)
-			maker.tested -> getString(maker.steps)
-			else -> getString(maker.steps) + "\n\n" + getString(ResR.string.phone_gestures_steps_untested, maker.label)
-		}
 
 	/** The pictures, this phone's maker first, then the steps for the other makers. */
 	private fun showDetails(details: LinearLayout) {
@@ -150,9 +148,10 @@ class PhoneGesturesActivity :
 			}
 		}
 		add<TextView>(details, R.layout.item_phone_gestures_heading).setText(ResR.string.phone_gestures_other_phones)
+		add<TextView>(details, R.layout.item_phone_gestures_text).setText(ResR.string.phone_gestures_steps_untested_others)
 		for (other in makers - setOfNotNull(maker)) {
 			add<TextView>(details, R.layout.item_phone_gestures_caption).text = other.label
-			add<TextView>(details, R.layout.item_phone_gestures_text).text = steps(other)
+			add<TextView>(details, R.layout.item_phone_gestures_text).setText(other.steps)
 		}
 		details.isVisible = true
 	}

@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The page about the phone's own three-finger gestures (ADFA-6510). -->
 <resources>
+	<style name="PhoneGesturesTheme" parent="Theme.Material3.DayNight.NoActionBar">
+		<item name="android:statusBarColor">?attr/colorSurface</item>
+		<item name="android:windowLightStatusBar">?attr/isLightTheme</item>
+	</style>
+
 	<style name="PhoneGesturesText">
 		<item name="android:layout_width">match_parent</item>
 		<item name="android:layout_height">wrap_content</item>
