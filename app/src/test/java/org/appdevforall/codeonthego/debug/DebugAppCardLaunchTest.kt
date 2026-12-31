@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +78,19 @@ class DebugAppCardLaunchTest {
 		assertThat(await { first.isCompleted }).isTrue()
 		assertThat(runBlocking { first.await() }).isFalse()
 		assertThat(second.isCompleted).isFalse()
+	}
+
+	@Test
+	fun `the card and each control on it answer a long press with help`() {
+		val card = Intent(app, DebugAppActivity::class.java).putExtra(DebugAppActivity.EXTRA_PACKAGE, "com.example")
+		val controller = Robolectric.buildActivity(DebugAppActivity::class.java, card).setup()
+
+		// Not the help itself: TooltipManager reads the documentation database of a device.
+		for (id in listOf(R.id.card, R.id.dontAsk, R.id.openSettings, R.id.debugNow, R.id.cancel)) {
+			val view = controller.get().findViewById<View>(id)
+			assertWithMessage(app.resources.getResourceEntryName(id)).that(view.isLongClickable).isTrue()
+		}
+		controller.destroy()
 	}
 
 	@Test

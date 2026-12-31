@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.IDEActivity
 import org.appdevforall.codeonthego.databinding.ActivityDebugAppBinding
+import org.appdevforall.codeonthego.idetooltips.TooltipTag
+import org.appdevforall.codeonthego.utils.displayTooltipOnLongPress
 import org.slf4j.LoggerFactory
 
 /**
@@ -54,6 +56,15 @@ class DebugAppActivity : IDEActivity() {
 		bindDontAsk(pkg)
 		binding.debugNow.setOnClickListener { answer(true) }
 		binding.cancel.setOnClickListener { answer(false) }
+		bindHelp()
+	}
+
+	private fun bindHelp() {
+		binding.card.displayTooltipOnLongPress(this, TooltipTag.DEBUG_APP_CARD)
+		binding.dontAsk.displayTooltipOnLongPress(this, TooltipTag.DEBUG_APP_DONT_ASK)
+		binding.openSettings.displayTooltipOnLongPress(this, TooltipTag.DEBUG_APP_OPEN_SETTINGS)
+		binding.debugNow.displayTooltipOnLongPress(this, TooltipTag.DEBUG_APP_DEBUG_NOW)
+		binding.cancel.displayTooltipOnLongPress(this, TooltipTag.DEBUG_APP_CANCEL)
 	}
 
 	// singleTop: a second ask while the card shows (Restart, a second Debug) reuses it. The first ask
