@@ -21,11 +21,19 @@ target_link_options(sqlitedbg PRIVATE
 	-Wl,-z,max-page-size=16384)
 
 # JavaScript conditions of breakpoints, in a library of their own, which only such a breakpoint loads
+# QuickJS looks at the clock once in 10000 rounds of a loop, each of which can take long, so this copy looks more often
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SQLITE_HEADERS}/quickjs.c)
+file(READ ${SQLITE_HEADERS}/quickjs.c QUICKJS)
+string(REPLACE "#define JS_INTERRUPT_COUNTER_INIT 10000\n" "#define JS_INTERRUPT_COUNTER_INIT 64\n" QUICKJS_OURS "${QUICKJS}")
+if(QUICKJS_OURS STREQUAL QUICKJS)
+	message(FATAL_ERROR "quickjs.c has another JS_INTERRUPT_COUNTER_INIT")
+endif()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/quickjs_ours.c "${QUICKJS_OURS}")
 add_library(sqlitedbgjs SHARED
 	sqlitedbg_js.c
-	${SQLITE_HEADERS}/quickjs.c)
+	${CMAKE_CURRENT_BINARY_DIR}/quickjs_ours.c)
 target_include_directories(sqlitedbgjs PRIVATE ${SQLITE_HEADERS})
-set_source_files_properties(${SQLITE_HEADERS}/quickjs.c PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/quickjs_ours.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_options(sqlitedbgjs PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_libraries(sqlitedbgjs m)
 # Not to bind to the QuickJS of an app's own libsqlitejs.so, or it to this one

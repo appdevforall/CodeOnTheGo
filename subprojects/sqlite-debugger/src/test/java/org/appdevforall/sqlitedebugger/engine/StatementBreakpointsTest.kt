@@ -257,7 +257,7 @@ class StatementBreakpointsTest {
 			strandedListener = listener,
 			save = {
 				if (diskFull) throw IOException("full")
-				saves += it
+				synchronized(saves) { saves += it }
 			},
 			clientWaitMs = 200,
 			locks = locks,
@@ -379,6 +379,10 @@ class StatementBreakpointsTest {
 		val off = breakpoints.list().single()
 		assertThat(off.active).isFalse()
 		assertThat(off.offReason).contains("did not end within 1000 ms")
+		// Or the next start of the app would wait for it again.
+		val deadline = System.nanoTime() + 10_000_000_000
+		while (synchronized(saves) { saves.size } < 2 && System.nanoTime() < deadline) Thread.sleep(5)
+		assertThat(synchronized(saves) { saves.last() }.single().enabled).isFalse()
 		// Checking a restored breakpoint's names does this.
 		breakpoints.setOffReason(id, null)
 		assertThat(breakpoints.list().single().active).isFalse()

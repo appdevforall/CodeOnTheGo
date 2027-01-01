@@ -194,8 +194,8 @@ class ExpressionCheck(
 		if (missing != null) {
 			return Result(
 				warning =
-					"SQLite has $message. The expression works only on connections where the app has registered it; " +
-						"expression_error in list_breakpoints says if one had none.",
+					"SQLite itself answers \"$message\". That is fine if the app registers it on its connections. " +
+						"If it does not, expression_error in list_breakpoints will say so.",
 			)
 		}
 		val column = message.substringAfter("no such column: ", "")

@@ -1,5 +1,6 @@
 // The JavaScript condition of a breakpoint (ADFA-7872), run by the QuickJS that ../sqlite-js vendors. It has the values of one
 // statement and nothing else: no SQL, files or network. A library of its own, loaded by the first breakpoint that needs it.
+#define _GNU_SOURCE  // pthread_getattr_np
 #include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -14,6 +15,8 @@
 #define MEMORY_LIMIT (32 * 1024 * 1024)
 // Far less than any thread's stack: Android gives a Java thread about 1 MB.
 #define STACK_LIMIT (256 * 1024)
+// What the rest of a call needs: QuickJS's own C functions, and ART's guard at the end of a Java thread's stack.
+#define STACK_MARGIN (64 * 1024)
 #define MAX_SAFE_INTEGER 9007199254740991LL
 
 // Returns a function that tells whether the condition f is met. A value the statement does not have ends it: not met.
@@ -35,6 +38,8 @@ static const char PRELUDE[] =
     "  try { return truth(f(all, values)); } catch (e) { if (is(e, missing)) return false; throw e; }\n"
     "};\n"
     "})()";
+
+static const char NO_MEMORY[] = "out of memory";
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 // Kept between statements, so a condition can count in globalThis. Both NULL after an error that may have left it broken.
@@ -68,23 +73,46 @@ static void close_js(void) {
 	g_rt = NULL;
 }
 
-static bool open_js(void) {
+// How much of this thread's stack scripts may use; 0 if too little is left.
+static size_t stack_for_js(void) {
+	// For the main thread the system reads a file to tell.
+	static __thread uintptr_t lowest;
+	if (!lowest) {
+		pthread_attr_t attr;
+		void *start;
+		size_t size;
+		if (pthread_getattr_np(pthread_self(), &attr) != 0) return STACK_LIMIT;
+		if (pthread_attr_getstack(&attr, &start, &size) == 0) lowest = (uintptr_t)start;
+		pthread_attr_destroy(&attr);
+		if (!lowest) return STACK_LIMIT;
+	}
+	uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+	if (here < lowest + 2 * STACK_MARGIN) return 0;
+	size_t left = here - lowest - STACK_MARGIN;
+	return left < STACK_LIMIT ? left : STACK_LIMIT;
+}
+
+// Returns NULL, or why no script can run now.
+static const char *open_js(void) {
+	size_t stack = stack_for_js();
+	if (!stack) return "this thread has too little stack left";
 	if (g_ctx) {
 		// Each statement can come on another thread.
+		JS_SetMaxStackSize(g_rt, stack);
 		JS_UpdateStackTop(g_rt);
-		return true;
+		return NULL;
 	}
 	g_rt = JS_NewRuntime();
-	if (!g_rt) return false;
+	if (!g_rt) return NO_MEMORY;
 	JS_SetMemoryLimit(g_rt, MEMORY_LIMIT);
-	JS_SetMaxStackSize(g_rt, STACK_LIMIT);
+	JS_SetMaxStackSize(g_rt, stack);
 	JS_SetInterruptHandler(g_rt, on_interrupt, NULL);
 	g_run = JS_UNDEFINED;
 	g_ctx = JS_NewContext(g_rt);
 	if (g_ctx) g_run = JS_Eval(g_ctx, PRELUDE, sizeof PRELUDE - 1, "debugger", JS_EVAL_TYPE_GLOBAL);
-	if (g_ctx && JS_IsFunction(g_ctx, g_run)) return true;
+	if (g_ctx && JS_IsFunction(g_ctx, g_run)) return NULL;
 	close_js();
-	return false;
+	return NO_MEMORY;
 }
 
 // kind, then text in UTF-8. NULL with a Java exception pending if there is no memory.
@@ -105,7 +133,7 @@ static jbyteArray failure(JNIEnv *env) {
 	JSValue e = JS_GetException(g_ctx);
 	const char *text = JS_ToCStringLen(g_ctx, &len, e);
 	// Converting it can itself run on.
-	jbyteArray bytes = g_late ? answer(env, 'T', NULL, 0) : text ? answer(env, 'E', text, len) : answer(env, 'E', "out of memory", 13);
+	jbyteArray bytes = g_late ? answer(env, 'T', NULL, 0) : text ? answer(env, 'E', text, len) : answer(env, 'E', NO_MEMORY, strlen(NO_MEMORY));
 	if (text) JS_FreeCString(g_ctx, text);
 	JS_FreeValue(g_ctx, e);
 	if (!text) close_js();
@@ -175,8 +203,9 @@ static jbyteArray bridge_check(JNIEnv *env, jclass cls, jbyteArray source) {
 	pthread_mutex_lock(&g_lock);
 	g_late = false;
 	g_deadline_ms = now_ms() + 5000;
-	if (!open_js()) {
-		result = answer(env, 'E', "out of memory", 13);
+	const char *why = open_js();
+	if (why) {
+		result = answer(env, 'E', why, strlen(why));
 	} else {
 		JSValue f = compile(env, source, JS_EVAL_FLAG_COMPILE_ONLY);
 		result = JS_IsException(f) ? failure(env) : answer(env, '1', NULL, 0);
@@ -193,9 +222,10 @@ static jbyteArray bridge_evaluate(JNIEnv *env, jclass cls, jbyteArray source, jo
 	pthread_mutex_lock(&g_lock);
 	g_late = false;
 	g_deadline_ms = now_ms() + limit_ms;
-	if (!open_js()) {
+	const char *why = open_js();
+	if (why) {
 		pthread_mutex_unlock(&g_lock);
-		return answer(env, 'E', "out of memory", 13);
+		return answer(env, 'E', why, strlen(why));
 	}
 	JSValue met = JS_EXCEPTION, in[4] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
 	in[0] = compile(env, source, 0);

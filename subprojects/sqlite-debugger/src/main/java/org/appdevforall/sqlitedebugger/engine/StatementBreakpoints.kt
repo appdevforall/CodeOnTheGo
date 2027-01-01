@@ -1429,8 +1429,10 @@ class StatementBreakpoints(
 			val known = expressionErrors.put(breakpoint.id, message)
 			if (known == null) log("breakpoint ${breakpoint.id}'s condition failed on a statement, which it did not pause; logged once", t)
 			if (t is ConditionTooSlowException) {
-				// Or each statement of the app's would take as long. Not restored: checking its names must not turn it on.
-				change(breakpoint.id) { it.copy(offReason = "Its condition was stopped: $message.", restored = false) }
+				// Or each statement of the app's would take as long, also after a restart. Not restored: checking its names must not turn it on.
+				change(breakpoint.id) { it.copy(enabled = false, offReason = "Its condition was stopped: $message.", restored = false) }
+				// Not on the app's thread, which its StrictMode can forbid to write.
+				Thread(::save, "sqlite-debugger-save").start()
 			}
 			false
 		} finally {

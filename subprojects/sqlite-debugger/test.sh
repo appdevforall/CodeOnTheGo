@@ -132,7 +132,10 @@ run_js () {
 	[ -f "$jdk/include/jni.h" ] || return 0
 	echo "# js"
 	mkdir -p "$out"
-	build gcc -O1 -w -fPIC -I"$LIBS" -c "$LIBS/quickjs.c" -o "$out/quickjs.o"
+	# as CMakeLists.txt does
+	sed 's/^#define JS_INTERRUPT_COUNTER_INIT 10000$/#define JS_INTERRUPT_COUNTER_INIT 64/' "$LIBS/quickjs.c" >"$out/quickjs_ours.c"
+	! cmp -s "$LIBS/quickjs.c" "$out/quickjs_ours.c" || { echo "quickjs.c has another JS_INTERRUPT_COUNTER_INIT"; exit 1; }
+	build gcc -O1 -w -fPIC -I"$LIBS" -c "$out/quickjs_ours.c" -o "$out/quickjs.o"
 	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -I"$LIBS" -I"$jdk/include" -I"$jdk/include/linux" \
 		"$CPP/sqlitedbg_js.c" "$out/quickjs.o" -Wl,--version-script="$CPP/sqlitedbg.map" -o "$out/libsqlitedbgjs.so" -lpthread -lm
 	build javac -d "$out" "$js/org/appdevforall/sqlitedebugger/engine/JavaScriptBridge.java" "$js/JavaScriptTest.java"

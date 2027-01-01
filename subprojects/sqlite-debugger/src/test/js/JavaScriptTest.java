@@ -40,7 +40,9 @@ public class JavaScriptTest {
 		met("(globalThis.n = (globalThis.n || 0) + 1) == 1", args);
 		met("(globalThis.n = (globalThis.n || 0) + 1) == 2", args);
 		for (String endless : new String[]{"(() => { for (;;); })()", "(() => { for (;;) try { for (;;); } catch (e) { } })()",
-				"(() => { throw { toString() { for (;;); } } })()", "/(a+)+$/.test('a'.repeat(50) + 'b')"}) {
+				"(() => { throw { toString() { for (;;); } } })()", "/(a+)+$/.test('a'.repeat(50) + 'b')",
+				// Each round is slow.
+				"(() => { for (;;) 'a'.repeat(5e6).indexOf('b'); })()"}) {
 			long t = System.nanoTime();
 			is(run(endless, args, names, stored, 200), "T");
 			long ms = (System.nanoTime() - t) / 1000000;
@@ -66,6 +68,17 @@ public class JavaScriptTest {
 		}
 		for (Thread t : threads)
 			t.join();
+
+		// Little stack left.
+		for (int kb : new int[]{96, 160, 200, 256, 320}) {
+			Thread small = new Thread(null, () -> {
+				String got = run("(function f(n) { return n ? f(n - 1) + 1 : 0 })(1e6)", args, names, stored, 1000);
+				check(got.startsWith("ERangeError") || got.equals("Ethis thread has too little stack left"), kb + " KB of stack: " + got);
+			}, "small", kb << 10);
+			small.start();
+			small.join();
+		}
+		met("args[0] == 5", args);
 
 		long t = System.nanoTime();
 		for (int i = 0; i < 20000; i++)
