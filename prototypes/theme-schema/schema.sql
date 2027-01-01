@@ -45,6 +45,35 @@ CREATE TABLE ThemeColor (
     argb                 INTEGER NOT NULL                   -- 0xAARRGGBB
 ) STRICT;
 
+-- The bottom window panes come in groups (Logs, Tools). A pane's color is its own,
+-- else its group's, else the theme's ThemeColor.
+CREATE TABLE PaneGroup (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                 TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE Pane (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    paneGroupId          INTEGER NOT NULL REFERENCES PaneGroup (id),
+    name                 TEXT NOT NULL                      -- the stable key that code looks up
+) STRICT;
+
+CREATE TABLE ThemePaneGroupColor (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeModeId          INTEGER NOT NULL REFERENCES ThemeMode (id) ON DELETE CASCADE,
+    paneGroupId          INTEGER NOT NULL REFERENCES PaneGroup (id),
+    colorRoleId          INTEGER NOT NULL REFERENCES ColorRole (id),
+    argb                 INTEGER NOT NULL                   -- 0xAARRGGBB
+) STRICT;
+
+CREATE TABLE ThemePaneColor (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeModeId          INTEGER NOT NULL REFERENCES ThemeMode (id) ON DELETE CASCADE,
+    paneId               INTEGER NOT NULL REFERENCES Pane (id),
+    colorRoleId          INTEGER NOT NULL REFERENCES ColorRole (id),
+    argb                 INTEGER NOT NULL                   -- 0xAARRGGBB
+) STRICT;
+
 -- What a file is: Image, Sound, Font.
 CREATE TABLE AssetType (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -74,6 +103,7 @@ CREATE TABLE Asset (
 
 CREATE TABLE ThemeAsset (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeModeId          INTEGER NOT NULL REFERENCES ThemeMode (id) ON DELETE CASCADE,
     assetSlotId          INTEGER NOT NULL REFERENCES AssetSlot (id),
     assetId              INTEGER NOT NULL REFERENCES Asset (id)
 ) STRICT;
@@ -86,12 +116,14 @@ CREATE TABLE UiPart (
 
 CREATE TABLE ThemeOpacity (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeModeId          INTEGER NOT NULL REFERENCES ThemeMode (id) ON DELETE CASCADE,
     uiPartId             INTEGER NOT NULL REFERENCES UiPart (id),
     percent              INTEGER NOT NULL                   -- 30 to 100
 ) STRICT;
 
 CREATE TABLE ThemeScale (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeModeId          INTEGER NOT NULL REFERENCES ThemeMode (id) ON DELETE CASCADE,
     uiPartId             INTEGER NOT NULL REFERENCES UiPart (id),
     percent              INTEGER NOT NULL                   -- 75 to 200
 ) STRICT;

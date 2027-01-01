@@ -82,6 +82,18 @@ ok('INSERT INTO ThemeColor (themeModeId, colorRoleId, argb) VALUES (1, 1, 427821
 no('UPDATE ThemeColor SET argb = -1')
 no('UPDATE ThemeColor SET argb = 4294967296')
 
+ok("INSERT INTO PaneGroup (name) VALUES ('Logs')")
+ok("INSERT INTO Pane (paneGroupId, name) VALUES (1, 'buildOutput'), (1, 'appLogs')")
+group = 'INSERT INTO ThemePaneGroupColor (themeModeId, paneGroupId, colorRoleId, argb) VALUES (1, 1, 1, ?)'
+pane = 'INSERT INTO ThemePaneColor (themeModeId, paneId, colorRoleId, argb) VALUES (1, ?, 1, ?)'
+ok(group, 4278190080)
+no(group, 4278190081)
+ok(pane, 1, 4294901760)
+ok(pane, 2, 4278255360)
+no(pane, 1, 4278190080)
+no('UPDATE ThemePaneColor SET argb = -1')
+no('UPDATE ThemePaneGroupColor SET argb = -1')
+
 asset = 'INSERT INTO Asset (filename) VALUES (?)'
 for f in ('sky.png', 'photo.jpg', 'click.wav', 'mono.ttf'):
     ok(asset, f)
@@ -104,10 +116,12 @@ ok(slot, 1, 'editorFont', None)
 ok(slot, 1, 'logFont', 1)
 ok(slot, 2, 'editorBackground', None)
 ok(slot, 3, 'arrowCursor', None)
-no(slot, 1, 'deeperFont', 2)
+ok(slot, 1, 'paneFont', 2)
+no('UPDATE AssetSlot SET fallbackAssetSlotId = 5 WHERE id = 1')
+no('INSERT INTO AssetSlot (id, assetRoleId, name, fallbackAssetSlotId) VALUES (20, 1, ?, 21), (21, 1, ?, 20)', 'loopA', 'loopB')
 no(slot, 2, 'wrongRole', 1)
 no('UPDATE AssetSlot SET assetRoleId = 2 WHERE id = 1')
-use = 'INSERT INTO ThemeAsset (assetSlotId, assetId) VALUES (?, ?)'
+use = 'INSERT INTO ThemeAsset (themeModeId, assetSlotId, assetId) VALUES (1, ?, ?)'
 ok(use, 1, 4)
 ok(use, 3, 1)
 ok(use, 4, 1)
@@ -127,10 +141,14 @@ ok('INSERT INTO CursorHotspot (themeAssetId, x, y) VALUES (3, 0, 0)')
 no('INSERT INTO CursorHotspot (themeAssetId, x, y) VALUES (2, 0, 0)')
 no('UPDATE CursorHotspot SET x = -1')
 ok("INSERT INTO UiPart (name) VALUES ('Dialog')")
-ok('INSERT INTO ThemeOpacity (uiPartId, percent) VALUES (1, 80)')
+ok('INSERT INTO ThemeOpacity (themeModeId, uiPartId, percent) VALUES (1, 1, 80)')
 no('UPDATE ThemeOpacity SET percent = 0')
-ok('INSERT INTO ThemeScale (uiPartId, percent) VALUES (1, 150)')
+ok('INSERT INTO ThemeScale (themeModeId, uiPartId, percent) VALUES (1, 1, 150)')
 no('UPDATE ThemeScale SET percent = 300')
+
+ok('INSERT INTO ThemeMode (modeId) VALUES (2)')
+ok('INSERT INTO ThemeAsset (themeModeId, assetSlotId, assetId) VALUES (2, 3, 2)')
+ok('INSERT INTO ThemeOpacity (themeModeId, uiPartId, percent) VALUES (2, 1, 60)')
 
 got = {r[0]: (r[1], r[2], json.loads(r[3])) for r in db.execute('SELECT * FROM AssetDetail')}
 want = {

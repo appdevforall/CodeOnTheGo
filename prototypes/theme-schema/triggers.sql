@@ -97,6 +97,46 @@ BEGIN
     SELECT RAISE(ABORT, 'UiPart.name is not a clean name') WHERE NOT isCleanName(NEW.name);
 END;
 
+CREATE TRIGGER PaneGroupInsertCheck AFTER INSERT ON PaneGroup
+BEGIN
+    SELECT RAISE(ABORT, 'PaneGroup.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+END;
+
+CREATE TRIGGER PaneInsertCheck AFTER INSERT ON Pane
+BEGIN
+    SELECT RAISE(ABORT, 'Pane.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+END;
+
+CREATE TRIGGER ThemePaneGroupColorInsertCheck AFTER INSERT ON ThemePaneGroupColor
+BEGIN
+    SELECT RAISE(ABORT, 'ThemePaneGroupColor.argb is out of range') WHERE NEW.argb NOT BETWEEN 0 AND 4294967295;
+END;
+
+CREATE TRIGGER ThemePaneColorInsertCheck AFTER INSERT ON ThemePaneColor
+BEGIN
+    SELECT RAISE(ABORT, 'ThemePaneColor.argb is out of range') WHERE NEW.argb NOT BETWEEN 0 AND 4294967295;
+END;
+
+CREATE TRIGGER PaneGroupUpdateCheck AFTER UPDATE ON PaneGroup
+BEGIN
+    SELECT RAISE(ABORT, 'PaneGroup.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+END;
+
+CREATE TRIGGER PaneUpdateCheck AFTER UPDATE ON Pane
+BEGIN
+    SELECT RAISE(ABORT, 'Pane.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+END;
+
+CREATE TRIGGER ThemePaneGroupColorUpdateCheck AFTER UPDATE ON ThemePaneGroupColor
+BEGIN
+    SELECT RAISE(ABORT, 'ThemePaneGroupColor.argb is out of range') WHERE NEW.argb NOT BETWEEN 0 AND 4294967295;
+END;
+
+CREATE TRIGGER ThemePaneColorUpdateCheck AFTER UPDATE ON ThemePaneColor
+BEGIN
+    SELECT RAISE(ABORT, 'ThemePaneColor.argb is out of range') WHERE NEW.argb NOT BETWEEN 0 AND 4294967295;
+END;
+
 CREATE TRIGGER ThemeColorInsertCheck AFTER INSERT ON ThemeColor
 BEGIN
     SELECT RAISE(ABORT, 'ThemeColor.argb is out of range') WHERE NEW.argb NOT BETWEEN 0 AND 4294967295;
@@ -135,20 +175,15 @@ CREATE TRIGGER AssetSlotInsertCheck AFTER INSERT ON AssetSlot
 BEGIN
     SELECT RAISE(ABORT, 'AssetSlot.name is not a clean name') WHERE NOT isCleanName(NEW.name);
     SELECT RAISE(ABORT, 'a slot cannot fall back to itself') WHERE NEW.fallbackAssetSlotId = NEW.id;
-    SELECT RAISE(ABORT, 'the fallback must be a slot of the same role with no fallback') WHERE NEW.fallbackAssetSlotId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM AssetSlot f
-        WHERE f.id = NEW.fallbackAssetSlotId AND f.assetRoleId = NEW.assetRoleId AND f.fallbackAssetSlotId IS NULL);
-    SELECT RAISE(ABORT, 'a fallback slot cannot itself fall back') WHERE NEW.fallbackAssetSlotId IS NOT NULL AND EXISTS (SELECT 1 FROM AssetSlot s
-        WHERE s.fallbackAssetSlotId = NEW.id);
+    SELECT RAISE(ABORT, 'the fallback must be an existing slot of the same role') WHERE NEW.fallbackAssetSlotId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM AssetSlot f
+        WHERE f.id = NEW.fallbackAssetSlotId AND f.assetRoleId = NEW.assetRoleId);
 END;
 
 CREATE TRIGGER AssetSlotUpdateCheck AFTER UPDATE ON AssetSlot
 BEGIN
     SELECT RAISE(ABORT, 'AssetSlot.name is not a clean name') WHERE NOT isCleanName(NEW.name);
-    SELECT RAISE(ABORT, 'a slot cannot fall back to itself') WHERE NEW.fallbackAssetSlotId = NEW.id;
-    SELECT RAISE(ABORT, 'the fallback must be a slot of the same role with no fallback') WHERE NEW.fallbackAssetSlotId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM AssetSlot f
-        WHERE f.id = NEW.fallbackAssetSlotId AND f.assetRoleId = NEW.assetRoleId AND f.fallbackAssetSlotId IS NULL);
-    SELECT RAISE(ABORT, 'a fallback slot cannot itself fall back') WHERE NEW.fallbackAssetSlotId IS NOT NULL AND EXISTS (SELECT 1 FROM AssetSlot s
-        WHERE s.fallbackAssetSlotId = NEW.id);
+    SELECT RAISE(ABORT, 'a slot''s id and fallback cannot change') WHERE NEW.id <> OLD.id
+        OR NEW.fallbackAssetSlotId IS NOT OLD.fallbackAssetSlotId;
 END;
 
 CREATE TRIGGER AssetSlotUpdateRoleCheck AFTER UPDATE ON AssetSlot
@@ -282,6 +317,36 @@ BEGIN
 END;
 
 CREATE TRIGGER ThemeColorDeleteTouch AFTER DELETE ON ThemeColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneGroupColorInsertTouch AFTER INSERT ON ThemePaneGroupColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneGroupColorUpdateTouch AFTER UPDATE ON ThemePaneGroupColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneGroupColorDeleteTouch AFTER DELETE ON ThemePaneGroupColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneColorInsertTouch AFTER INSERT ON ThemePaneColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneColorUpdateTouch AFTER UPDATE ON ThemePaneColor
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemePaneColorDeleteTouch AFTER DELETE ON ThemePaneColor
 BEGIN
     UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
 END;

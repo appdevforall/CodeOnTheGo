@@ -10,10 +10,28 @@ Taken from CoGo's code. Delete, add or rename lines; the keys become the `ColorR
 | `editorFont` | Code editor and completion list | JetBrains Mono | (built in) |
 | `logFont` | Build output and logs | JetBrains Mono | `editorFont` |
 | `terminalFont` | Terminal | System monospace | `editorFont` |
+| `buildOutputFont` | Build Output pane | JetBrains Mono | `logFont` |
+| `appLogsFont` | App Logs pane | JetBrains Mono | `logFont` |
+| `ideLogsFont` | IDE Logs pane | JetBrains Mono | `logFont` |
+| `toolPaneFont` | All tool panes | Atkinson Hyperlegible | `interfaceFont` |
+| `diagnosticsFont` | Diagnostics pane | Atkinson Hyperlegible | `toolPaneFont` |
+| `searchResultsFont` | Search Results pane | Atkinson Hyperlegible | `toolPaneFont` |
+| `debuggerFont` | Debugger pane | Atkinson Hyperlegible | `toolPaneFont` |
+| `gitFont` | Git pane | Atkinson Hyperlegible | `toolPaneFont` |
+| `profilerFont` | Profiler pane | Atkinson Hyperlegible | `toolPaneFont` |
 
 Each slot takes one file, so Android imitates bold and italic. A font the user set with their own file wins over the theme, and so do their own terminal colors.
 
 An editor color the theme does not set follows the interface colors where the built-in scheme uses a shared color; otherwise it keeps its built-in value.
+
+## Window panes
+
+Any color below can be set for one pane or for its whole group, and otherwise comes from the theme-wide value.
+
+| Group | Panes |
+| --- | --- |
+| Logs | Build Output, App Logs, IDE Logs |
+| Tools | Diagnostics, Search Results, Debugger, Git, Profiler |
 
 ## Interface colors (37)
 

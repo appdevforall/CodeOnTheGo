@@ -23,6 +23,12 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 * `AssetType` is what a file is, read from its bytes. `AssetRole` is what it is used as.
 * All tables are in BCNF and 4NF. The one nullable column is `AssetSlot.fallbackAssetSlotId`.
 
+## Panes
+
+* Each bottom window pane can be themed by itself or with its group. Logs: Build Output, App Logs, IDE Logs. Tools: Diagnostics, Search Results, Debugger, Git, Profiler. Plugin panes are not themed.
+* A pane color resolves pane, group, then theme-wide, all within one theme before the next theme is tried.
+* Pane fonts and backgrounds are ordinary slots that fall back along a chain, such as App Logs font, log font, editor font.
+
 ## Screen behavior (not built)
 
 * A theme's Light and Dark modes may differ in colors, images, sounds, fonts, opacity and scale.
