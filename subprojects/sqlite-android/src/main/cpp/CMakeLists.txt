@@ -36,8 +36,9 @@ if(CMAKE_HOST_UNIX)
 		CXX_COMPILER_LAUNCHER "env;-u;CPATH")
 endif()
 
-# requery's compile options (its jni/sqlite/Android.mk), plus SQLite functions and four of Android's.
-# The README says why each matters.
+# requery's compile options (its jni/sqlite/Android.mk) except one, plus SQLite functions and four of Android's.
+# The README says why each matters. Not requery's SQLITE_ENABLE_FTS3_PARENTHESIS: no Android SQLite
+# has it, and with it the same FTS3 or FTS4 search finds different rows than on the phone's SQLite.
 target_compile_definitions(sqlite3x PRIVATE
 	NDEBUG=1
 	HAVE_USLEEP=1
@@ -50,7 +51,6 @@ target_compile_definitions(sqlite3x PRIVATE
 	SQLITE_DEFAULT_AUTOVACUUM=1
 	SQLITE_ENABLE_MEMORY_MANAGEMENT=1
 	SQLITE_ENABLE_FTS3
-	SQLITE_ENABLE_FTS3_PARENTHESIS
 	SQLITE_ENABLE_FTS4
 	SQLITE_ENABLE_FTS4_PARENTHESIS
 	SQLITE_ENABLE_FTS5

@@ -27,6 +27,7 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.junit.Rule
@@ -40,7 +41,7 @@ import java.io.File
 
 /**
  * A deep link must not walk past setup. Both of DeepLinkActivity's targets sit beyond
- * SplashActivity and OnboardingActivity, which are the only things enforcing terms, permissions,
+ * LauncherActivity and OnboardingActivity, which are the only things enforcing terms, permissions,
  * the JDK and SDK install, the low-storage check and the x86 exit -- so a link arriving on a fresh
  * install used to land the user in an editor that could not build (ADFA-5067 review).
  *
@@ -60,7 +61,7 @@ class DeepLinkSetupGateTest {
 
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next).isNotNull()
-		assertThat(next.component?.className).isEqualTo(SplashActivity::class.java.name)
+		assertThat(next.component?.className).isEqualTo(LauncherActivity::class.java.name)
 		assertThat(activity.isFinishing).isTrue()
 	}
 
@@ -76,7 +77,7 @@ class DeepLinkSetupGateTest {
 		val activity = Robolectric.buildActivity(DeepLinkActivity::class.java, intent).create().get()
 
 		val next = shadowOf(activity).nextStartedActivity
-		assertThat(next.component?.className).isEqualTo(SplashActivity::class.java.name)
+		assertThat(next.component?.className).isEqualTo(LauncherActivity::class.java.name)
 		assertThat(activity.isFinishing).isTrue()
 	}
 
@@ -111,6 +112,35 @@ class DeepLinkSetupGateTest {
 			assertThat(context.isIdeSetupComplete()).isTrue()
 		} finally {
 			unmockkAll()
+			Environment.PREFIX = previousPrefix
+			Environment.ANDROID_HOME = previousHome
+		}
+	}
+
+	@Test
+	fun `the setup predicate is false when the app was closed during setup`() {
+		val context = ApplicationProvider.getApplicationContext<Context>()
+		val prefix = tempFolder.newFolder("prefix-interrupted")
+		File(prefix, "lib/jvm/jdk-17").mkdirs()
+		val previousRoot = Environment.ROOT
+		val previousPrefix = Environment.PREFIX
+		val previousHome = Environment.ANDROID_HOME
+		Environment.ROOT = tempFolder.root
+		Environment.PREFIX = prefix
+		Environment.ANDROID_HOME = tempFolder.newFolder("android-sdk-interrupted")
+		mockkObject(PermissionsHelper)
+		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
+		try {
+			SetupMarker.create()
+			assertThat(context.isIdeSetupComplete()).isFalse()
+			// The start-up add-on sync asks this one: setup installs the bundle when it runs again.
+			assertThat(areIdeToolsInstalled()).isFalse()
+			SetupMarker.delete()
+			assertThat(areIdeToolsInstalled()).isTrue()
+			assertThat(context.isIdeSetupComplete()).isTrue()
+		} finally {
+			unmockkAll()
+			Environment.ROOT = previousRoot
 			Environment.PREFIX = previousPrefix
 			Environment.ANDROID_HOME = previousHome
 		}

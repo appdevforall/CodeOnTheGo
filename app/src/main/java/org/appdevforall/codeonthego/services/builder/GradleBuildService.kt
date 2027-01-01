@@ -47,6 +47,7 @@ import org.appdevforall.codeonthego.analytics.gradle.BuildCompletedMetric
 import org.appdevforall.codeonthego.analytics.gradle.BuildStartedMetric
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.eventbus.events.BuildCompletedEvent
 import org.appdevforall.codeonthego.eventbus.events.BuildStartedEvent
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -58,6 +59,8 @@ import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.NeutralNotifications
 import org.appdevforall.codeonthego.services.ToolingServerNotStartedException
 import org.appdevforall.codeonthego.services.builder.ToolingServerRunner.OnServerStartListener
 import org.appdevforall.codeonthego.tasks.ifCancelledOrInterrupted
@@ -66,6 +69,8 @@ import org.appdevforall.codeonthego.tooling.api.ForwardingToolingApiClient
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_JDWP_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_AAR
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_REWRITE_RUNTIME_AAR
 import org.appdevforall.codeonthego.tooling.api.IToolingApiClient
 import org.appdevforall.codeonthego.tooling.api.IToolingApiServer
 import org.appdevforall.codeonthego.tooling.api.messages.BuildId
@@ -393,7 +398,7 @@ class GradleBuildService :
 		val buildNotificationChannel =
 			NotificationChannel(
 				BaseApplication.NOTIFICATION_GRADLE_BUILD_SERVICE,
-				getString(R.string.title_gradle_service_notification_channel),
+				getString(R.string.title_gradle_service_notification_channel, getString(R.string.app_name)),
 				NotificationManager.IMPORTANCE_LOW,
 			)
 		NotificationManagerCompat
@@ -405,6 +410,11 @@ class GradleBuildService :
 		message: String,
 		isProgress: Boolean,
 	): Notification {
+		// Instant Hide (ADFA-40): a build's progress must not reappear in the shade while disguised, by a
+		// hide or by a wipe, which clears the hidden flag.
+		if (InstantHide.isHidden(this)) {
+			return NeutralNotifications.build(this, BaseApplication.NOTIFICATION_GRADLE_BUILD_SERVICE)
+		}
 		val ticker = getString(R.string.title_gradle_service_notification_ticker)
 		val title = getString(R.string.title_gradle_service_notification)
 		val launch = packageManager.getLaunchIntentForPackage(BuildConfig.APPLICATION_ID)
@@ -726,6 +736,10 @@ class GradleBuildService :
 		extraArgs.add("-P${PROPERTY_JDWP_ENABLED}=$enableJdwp")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_ENABLED}=$enableLogSender")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_AAR}=${Environment.LOGSENDER_AAR.absolutePath}")
+		// Always passed, like logsender's: the plugin reads it only for a project that opted in, and
+		// then names the missing file instead of a missing property.
+		extraArgs.add("-P${PROPERTY_SQLITE_DEBUGGER_AAR}=${Environment.SQLITE_DEBUGGER_AAR.absolutePath}")
+		extraArgs.add("-P${PROPERTY_SQLITE_REWRITE_RUNTIME_AAR}=${Environment.SQLITE_REWRITE_RUNTIME_AAR.absolutePath}")
 
 		extraArgs.addAll(relocatedBuildOutputArgs(isSync))
 
@@ -748,7 +762,9 @@ class GradleBuildService :
 		if (BuildPreferences.isOfflineEnabled) {
 			extraArgs.add("--offline")
 		}
-		if (BuildPreferences.isScanEnabled) {
+		// A scan uploads the build's details, project names included, to Gradle's servers: never while
+		// Instant Hide is on (ADFA-40).
+		if (BuildPreferences.isScanEnabled && !TelemetryOff.required) {
 			if (isGradleEnterprisePluginAvailable()) {
 				extraArgs.add("--scan")
 			} else {

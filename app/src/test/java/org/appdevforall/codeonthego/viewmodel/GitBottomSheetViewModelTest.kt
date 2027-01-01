@@ -356,6 +356,7 @@ class GitBottomSheetViewModelTest {
 
 			mockkObject(GitRepositoryManager)
 			coEvery { GitRepositoryManager.initRepository(any()) } returns mockk(relaxed = true)
+			coEvery { GitRepositoryManager.openRepository(any()) } returns null
 
 			viewModel.initGitRepository()
 			advanceUntilIdle()

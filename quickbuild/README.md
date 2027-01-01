@@ -232,7 +232,7 @@ A stateless warm daemon, with all routing policy left in CoGo. It isolates the c
 
 ### Raise Gradle's Metaspace Cap and Let an Idle Daemon Hand Heap Back
 
-Two daemons now share one phone's memory, so the Gradle side had to be retuned. All three build strategies ([`BalancedStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/BalancedStrategy.kt), [`LowMemoryStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/LowMemoryStrategy.kt), [`HighPerformanceStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/HighPerformanceStrategy.kt)) raise the Metaspace cap from 192 to 384 MB, because 192 MB OOM'd real builds on a 3.6 GB C107, and each gains a per-tier daemon idle timeout so an idle Gradle daemon returns heap to the quick-build daemon instead of holding it. Cost: a build that starts after the timeout pays daemon start again, and peak footprint rises on devices that were already tight. Alternative: a single shared daemon budget, which removes the handback problem but makes either daemon able to starve the other.
+Two daemons now share one phone's memory, so the Gradle side had to be retuned. All three build strategies ([`BalancedStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/BalancedStrategy.kt), [`LowMemoryStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/LowMemoryStrategy.kt), [`HighPerformanceStrategy.kt`](../app/src/main/java/org/appdevforall/codeonthego/services/builder/HighPerformanceStrategy.kt)) raise the Gradle daemon's Metaspace cap from 192 to 384 MB, because 192 MB OOM'd real builds on a 3.6 GB C107 (after 384 MB OOM'd a large multi-module build on a 12 GB tablet, and a clean build of CoGo peaked at 548 MB, the high-performance and balanced tiers went to 1024 MB, with each tier's Kotlin daemon matching its Gradle daemon), and each gains a per-tier daemon idle timeout so an idle Gradle daemon returns heap to the quick-build daemon instead of holding it. Cost: a build that starts after the timeout pays daemon start again, and peak footprint rises on devices that were already tight. Alternative: a single shared daemon budget, which removes the handback problem but makes either daemon able to starve the other.
 
 ### Session State Lives in a Service-Held Manager, Not a ViewModel
 
@@ -277,7 +277,7 @@ Build and install `:app:assembleV8Debug` from this branch - Quick Build has not 
 
 | Flag file              | Effect                                                       |
 | ---------------------- | ------------------------------------------------------------ |
-| `CodeOnTheGo.exp`      | the experiments flag; required - `Experiment.QUICK_BUILD` rides on it, and without it the lightning-bolt button does not appear. Tap the homepage title to confirm Quick Build is listed ([EXPERIMENTS.md](../EXPERIMENTS.md)) |
+| `CodeOnTheGo.exp`      | the experiments file; required, with Quick Build not turned off - without it the lightning-bolt button does not appear. Create it and restart; an empty file turns every experiment on ([EXPERIMENTS.md](../EXPERIMENTS.md)) |
 | `CodeOnTheGo.qbbench`  | adds the adb entry point and the `bench-events.jsonl` event log; **debug builds only** - the benchmark code lives in `app/src/debug/` and is absent from a release APK |
 | `CodeOnTheGo.qbnoseed` | suppresses the post-provisioning warm compile so an A/B runs against the same installed build; inert without `.qbbench`, never on in a shipping build |
 

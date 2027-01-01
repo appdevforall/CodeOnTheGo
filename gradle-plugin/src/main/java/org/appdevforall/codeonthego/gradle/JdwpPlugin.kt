@@ -87,6 +87,7 @@ abstract class JdwpManifestTransformerTask : DefaultTask() {
 		}
 
 		if (!hasInternetPermission) {
+			// INTERNET is needed for debugging: the debugger agent connects over loopback TCP.
 			logger.info("Adding INTERNET permission")
 			val permissionNode = document.createElement("uses-permission")
 			permissionNode.setAttributeNS(
