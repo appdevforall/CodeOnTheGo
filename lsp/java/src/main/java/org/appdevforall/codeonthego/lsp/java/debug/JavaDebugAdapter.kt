@@ -70,9 +70,6 @@ internal class JavaDebugAdapter :
 	private val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
 
-	/** Lists of breakpoints are applied one at a time: two at once would mix their changes. */
-	private val breakpointsMutex = Mutex()
-
 	private var listenerThread: JDWPListenerThread? = null
 	private var _listenerState: ListenerState? = null
 
@@ -81,6 +78,9 @@ internal class JavaDebugAdapter :
 			checkNotNull(_listenerState) {
 				"Listener state is not initialized"
 			}
+
+	/** Lists of breakpoints are applied one at a time: two at once would mix their changes. */
+	private val breakpointsMutex = Mutex()
 
 	override val isReady: Boolean
 		get() = _listenerState?.isListening == true && listenerThread?.run { isAlive && !isInterrupted } == true
