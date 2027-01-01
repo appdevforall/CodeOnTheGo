@@ -219,6 +219,19 @@ class DebuggerEndpointServiceImplTest {
 	}
 
 	@Test
+	fun `another project opened during a read does not leave the first one's apps held`() {
+		var open = project
+		val holding = HoldingSource(onRead = { open = File("/data/projects/other") })
+		val service = DebuggerEndpointServiceImpl("p", setOf(PluginPermission.DEBUGGER_ENDPOINTS), { open }, { holding }, { false })
+
+		service.getEndpoints()
+		assertThat(holding.held).isFalse()
+
+		service.getEndpoints()
+		assertThat(holding.held).isTrue()
+	}
+
+	@Test
 	fun `a source that fails to let go does not stop the close`() {
 		val failing =
 			object : DebuggerEndpointSource {

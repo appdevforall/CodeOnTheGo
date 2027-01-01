@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,8 +25,15 @@ class AppKeepAliveTest {
 		val listening = mutableSetOf(PORT)
 		val holds = mutableListOf<FakeHold>()
 		var refuses = false
+		var portCheckFails = false
+		var keepsAwake = true
 
-		override fun isListening(port: Int) = port in listening
+		override fun isListening(port: Int): Boolean {
+			if (portCheckFails) throw IllegalArgumentException("no")
+			return port in listening
+		}
+
+		override fun keepsAwake() = keepsAwake
 
 		override fun hold(applicationId: String): AppKeepAlive.Hold? {
 			if (refuses) throw SecurityException("no")
@@ -53,7 +61,8 @@ class AppKeepAliveTest {
 		}
 	}
 
-	private fun TestScope.keepAlive() = AppKeepAlive(backgroundScope, phone, lease = 60.seconds)
+	private fun TestScope.keepAlive(settle: Duration = Duration.ZERO) =
+		AppKeepAlive(backgroundScope, phone, lease = 60.seconds, settle = settle)
 
 	private fun TestScope.use(
 		keepAlive: AppKeepAlive,
@@ -152,6 +161,67 @@ class AppKeepAliveTest {
 		}
 
 	@Test
+	fun `a failing port check does not end Code on the Go, and the next use holds the app`() =
+		runTest {
+			val keepAlive = keepAlive()
+			phone.portCheckFails = true
+			use(keepAlive)
+			assertThat(phone.holds).isEmpty()
+			phone.portCheckFails = false
+			use(keepAlive)
+			assertThat(phone.held()).containsExactly(ID)
+		}
+
+	@Test
+	fun `an app that Android may have frozen is not called, but stays held`() =
+		runTest {
+			val keepAlive = keepAlive()
+			use(keepAlive)
+			phone.keepsAwake = false
+			use(keepAlive)
+			assertThat(phone.holds.single().wakes).isEqualTo(1)
+			assertThat(phone.held()).containsExactly(ID)
+
+			phone.keepsAwake = true
+			use(keepAlive)
+			assertThat(phone.holds.single().wakes).isEqualTo(2)
+		}
+
+	@Test
+	fun `an app is held only once it has had time to start`() =
+		runTest {
+			val keepAlive = keepAlive(settle = 3.seconds)
+			use(keepAlive)
+			advanceTimeBy(2.seconds)
+			use(keepAlive)
+			assertThat(phone.holds).isEmpty()
+			advanceTimeBy(2.seconds)
+			assertThat(phone.held()).containsExactly(ID)
+		}
+
+	@Test
+	fun `an app that ends while it starts is not held, which would start it again`() =
+		runTest {
+			val keepAlive = keepAlive(settle = 3.seconds)
+			use(keepAlive)
+			advanceTimeBy(1.seconds)
+			phone.listening.clear()
+			advanceTimeBy(10.seconds)
+			assertThat(phone.holds).isEmpty()
+		}
+
+	@Test
+	fun `an app let go while it starts is never held`() =
+		runTest {
+			val keepAlive = keepAlive(settle = 3.seconds)
+			use(keepAlive)
+			advanceTimeBy(1.seconds)
+			keepAlive.letGo()
+			advanceTimeBy(10.seconds)
+			assertThat(phone.holds).isEmpty()
+		}
+
+	@Test
 	fun `letting go ends every hold at once, and a later use holds the app again`() =
 		runTest {
 			val keepAlive = keepAlive()
@@ -197,12 +267,14 @@ class AppKeepAliveTest {
 		}
 
 	@Test
-	fun `an app that is paused and does not answer is let go all the same`() {
+	fun `an app that is paused and does not answer is let go when its time is up`() {
 		val answer = CountDownLatch(1)
 		val closed = CountDownLatch(1)
 		val paused =
 			object : AppKeepAlive.System {
 				override fun isListening(port: Int) = true
+
+				override fun keepsAwake() = true
 
 				override fun hold(applicationId: String) =
 					object : AppKeepAlive.Hold {
@@ -213,7 +285,7 @@ class AppKeepAliveTest {
 			}
 		val scope = CoroutineScope(Dispatchers.IO)
 		try {
-			AppKeepAlive(scope, paused, lease = 200.milliseconds).use(listOf(APP))
+			AppKeepAlive(scope, paused, lease = 200.milliseconds, settle = Duration.ZERO).use(listOf(APP))
 			assertThat(closed.await(10, TimeUnit.SECONDS)).isTrue()
 		} finally {
 			answer.countDown()

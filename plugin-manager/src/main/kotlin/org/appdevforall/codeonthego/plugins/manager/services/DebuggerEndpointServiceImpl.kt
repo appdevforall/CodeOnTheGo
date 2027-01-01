@@ -89,8 +89,8 @@ internal class DebuggerEndpointServiceImpl(
 				log.warn("getEndpoints failed for plugin {}", pluginId, e)
 				throw IllegalStateException("Could not read the SQLite debugger endpoints: ${e.message}", e)
 			}
-		// A disable or a project close during the read came too early for the apps that this read keeps awake.
-		if (closed || projectRootProvider() == null) letGoOfApps()
+		// A disable, or a close or change of the project, during the read came too early for the apps that this read keeps awake.
+		if (closed || projectRootProvider() != root) letGoOfApps()
 		// Again after the read: a plugin disabled while it ran gets no tokens either.
 		requireOpen()
 		// The contract promises an unmodifiable list, whatever list the source built.

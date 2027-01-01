@@ -1,5 +1,7 @@
 package org.appdevforall.codeonthego.sqlitedebugger
 
+import android.app.ActivityManager
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.content.ContentProviderClient
 import android.content.Context
 import android.net.Uri
@@ -31,6 +33,13 @@ internal class DebuggedAppProcesses(
 		val app = InstalledApp(context, applicationId)
 		if (app.uid() == null) return null
 		return app.client()?.let { ClientHold(it, app.runtimeUri) }
+	}
+
+	// In front, on screen, or with a foreground service, which the Gradle build service has while a project is open.
+	override fun keepsAwake(): Boolean {
+		val state = RunningAppProcessInfo()
+		ActivityManager.getMyMemoryState(state)
+		return state.importance <= RunningAppProcessInfo.IMPORTANCE_VISIBLE
 	}
 
 	private class ClientHold(

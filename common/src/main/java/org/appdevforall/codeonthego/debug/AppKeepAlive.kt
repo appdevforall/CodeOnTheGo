@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.debug
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -14,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
  * minute after it leaves the front, and then its debugger answers nobody.
  *
  * An app is held until [letGo], which ends every hold at once when the project closes or a plugin that
- * uses the apps goes away, and for at most [lease] after the last [use], in case nobody calls [letGo].
+ * uses the apps goes away, and for about [lease] after the last [use], in case nobody calls [letGo].
  *
  * @param scope runs code that blocks
  */
@@ -23,6 +24,9 @@ class AppKeepAlive(
 	private val system: System,
 	// AI-Agent-MCP asks every 20 s, but waits up to 60 s more for a server that does not answer.
 	private val lease: Duration = 120.seconds,
+	// Before a hold. Android starts an app again that ends while a client waits for its provider, and the
+	// debugger listens before the app's own providers have started.
+	private val settle: Duration = 3.seconds,
 ) {
 	/** An app, and the port that its debugger listens on. */
 	data class App(
@@ -36,6 +40,12 @@ class AppKeepAlive(
 
 		/** Holds the app's process; null if that is not possible. Starts an app that does not run. */
 		fun hold(applicationId: String): Hold?
+
+		/**
+		 * Whether Code on the Go is important enough now that Android doesn't freeze an app that it holds.
+		 * Android ends an app that it froze itself and that then gets a call, so such an app must not be woken.
+		 */
+		fun keepsAwake(): Boolean
 	}
 
 	interface Hold : AutoCloseable {
@@ -79,8 +89,7 @@ class AppKeepAlive(
 					held.close()
 					held = null
 				}
-				// A port that refuses belongs to a process that has ended, and a hold would start the app again.
-				if (held == null && system.isListening(port)) held = hold(applicationId)?.let { Held(it, port) }
+				if (held == null) held = hold(applicationId, port, ports)
 				held?.wake()
 			}
 		} finally {
@@ -98,9 +107,23 @@ class AppKeepAlive(
 			ports.tryReceive().getOrNull().also { if (it == null) uses.remove(applicationId, ports) }
 		}
 
-	private fun hold(applicationId: String): Hold? =
+	private suspend fun hold(
+		applicationId: String,
+		firstPort: Int,
+		ports: Channel<Int>,
+	): Held? =
 		try {
-			system.hold(applicationId)
+			// A port that refuses belongs to a process that has ended, and a hold would start the app again.
+			if (system.isListening(firstPort)) {
+				var port = firstPort
+				// Receives while it waits, so that letGo() ends the wait.
+				withTimeoutOrNull(settle) { while (true) port = ports.receive() }
+				if (system.isListening(port)) system.hold(applicationId)?.let { Held(it, port) } else null
+			} else {
+				null
+			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			log.warn("Cannot hold {}; Android may freeze it in the background", applicationId, e)
 			null
@@ -115,14 +138,15 @@ class AppKeepAlive(
 			private set
 		private var waking: Job? = null
 
-		// On its own: it does not return while a Java breakpoint has the app paused.
+		// On its own: it does not return while a Java breakpoint has the app paused. Nothing can end the call,
+		// so each letGo() and new use while the app stays paused leaves one more thread waiting for it.
 		fun wake() {
 			if (waking?.isActive == true) return
 			waking =
 				scope.launch {
 					gone =
 						try {
-							!hold.wake()
+							system.keepsAwake() && !hold.wake()
 						} catch (e: Exception) {
 							log.warn("Waking the app failed", e)
 							true
@@ -131,7 +155,11 @@ class AppKeepAlive(
 		}
 
 		fun close() {
-			runCatching { hold.close() }
+			try {
+				hold.close()
+			} catch (e: Exception) {
+				log.warn("Letting go of the app failed", e)
+			}
 		}
 	}
 
