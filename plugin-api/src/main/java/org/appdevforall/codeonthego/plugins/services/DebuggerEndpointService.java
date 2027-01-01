@@ -29,7 +29,7 @@ public interface DebuggerEndpointService {
 	 * An app the IDE installed or launched but that has not yet reported is not listed, and neither is an app that has since been uninstalled. An endpoint can still be stale: when the app's process has died, its last reported port and token stay here until the app reports again, so treat {@link DebuggerEndpoint#getUpdatedAtMillis} (when it last reported) as a hint, and when a connection is refused, call this again and reconnect.
 	 *
 	 * <p>
-	 * Each call also keeps the listed apps that are running awake for two minutes, since Android freezes an app in the background, and a frozen app answers nobody. So call this at least every 30 seconds while the plugin uses an app, and stop when it no longer does. It works for apps that Code on the Go built, while Code on the Go is in front.
+	 * Each call also keeps the listed apps that are running awake for two minutes, since Android freezes an app in the background, and a frozen app answers nobody. So call this at least every 30 seconds while the plugin uses an app, and stop when it no longer does. Code on the Go lets go of the apps at once when the project closes or a plugin that uses this service is disabled or unloaded. It works for apps that Code on the Go built, while Code on the Go is in front.
 	 *
 	 * @return the endpoints, in a list the caller cannot modify (never null; empty when no project is open in the editor, as on the home screen, or no app has reported)
 	 * @throws SecurityException

@@ -18,6 +18,9 @@ import java.util.concurrent.CancellationException
 fun interface DebuggerEndpointSource {
 	/** Returns the endpoints stored for the project at [projectLocation], as it appears in `recent_project_table.location`: its canonical path. */
 	fun endpointsFor(projectLocation: String): List<DebuggerEndpoint>
+
+	/** Lets go of the apps that [endpointsFor] keeps awake (ADFA-7225). Must not block: it can run on the main thread. */
+	fun letGoOfApps() = Unit
 }
 
 /**
@@ -86,6 +89,8 @@ internal class DebuggerEndpointServiceImpl(
 				log.warn("getEndpoints failed for plugin {}", pluginId, e)
 				throw IllegalStateException("Could not read the SQLite debugger endpoints: ${e.message}", e)
 			}
+		// A disable or a project close during the read came too early for the apps that this read keeps awake.
+		if (closed || projectRootProvider() == null) letGoOfApps()
 		// Again after the read: a plugin disabled while it ran gets no tokens either.
 		requireOpen()
 		// The contract promises an unmodifiable list, whatever list the source built.
@@ -95,14 +100,23 @@ internal class DebuggerEndpointServiceImpl(
 	/**
 	 * Refuses every later call, and one still reading, with [CancellationException] until [reopen],
 	 * as [IdeTerminalServiceImpl.cancelAll] does. Called when the plugin is disabled or unloaded.
+	 * Also lets go of the apps kept awake; another plugin that uses them holds them again with its next call.
 	 */
 	fun close() {
 		closed = true
+		letGoOfApps()
 	}
 
 	/** Lets calls through again after [close]. Called when the plugin is enabled. */
 	fun reopen() {
 		closed = false
+	}
+
+	private fun letGoOfApps() {
+		if (PluginPermission.DEBUGGER_ENDPOINTS !in permissions) return
+		// A disable or an unload must go on whatever happens here; the hold also ends by itself.
+		runCatching { sourceProvider()?.letGoOfApps() }
+			.onFailure { log.warn("Letting go of the apps failed for plugin {}", pluginId, it) }
 	}
 
 	private fun requireOpen() {

@@ -152,6 +152,51 @@ class AppKeepAliveTest {
 		}
 
 	@Test
+	fun `letting go ends every hold at once, and a later use holds the app again`() =
+		runTest {
+			val keepAlive = keepAlive()
+			use(keepAlive, APP, AppKeepAlive.App("com.example.other", PORT))
+			assertThat(phone.held()).containsExactly(ID, "com.example.other")
+
+			keepAlive.letGo()
+			runCurrent()
+			assertThat(phone.held()).isEmpty()
+
+			use(keepAlive)
+			assertThat(phone.held()).containsExactly(ID)
+			advanceTimeBy(59.seconds)
+			assertThat(phone.held()).containsExactly(ID)
+			advanceTimeBy(2.seconds)
+			assertThat(phone.held()).isEmpty()
+			assertThat(phone.holds.map { it.closed }).containsExactly(1, 1, 1)
+		}
+
+	@Test
+	fun `a use still waiting when everything is let go does not keep the app held`() =
+		runTest {
+			val keepAlive = keepAlive()
+			use(keepAlive)
+			keepAlive.use(listOf(AppKeepAlive.App(ID, PORT + 1)))
+			phone.listening += PORT + 1
+			keepAlive.letGo()
+			runCurrent()
+			assertThat(phone.held()).isEmpty()
+		}
+
+	@Test
+	fun `a use right after letting go holds the app`() =
+		runTest {
+			val keepAlive = keepAlive()
+			use(keepAlive)
+			keepAlive.letGo()
+			use(keepAlive)
+			assertThat(phone.held()).containsExactly(ID)
+			keepAlive.letGo()
+			runCurrent()
+			assertThat(phone.held()).isEmpty()
+		}
+
+	@Test
 	fun `an app that is paused and does not answer is let go all the same`() {
 		val answer = CountDownLatch(1)
 		val closed = CountDownLatch(1)

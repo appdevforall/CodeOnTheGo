@@ -1505,6 +1505,13 @@ class PluginManager private constructor(
 			fileChangeCallbacks.forEach { attachFileChangeCallback(provider, it) }
 			contentChangeCallbacks.forEach { attachContentChangeCallback(provider, it) }
 		}
+		if (provider == null) letGoOfApps()
+	}
+
+	// Once openProjectRoot() is null: a getEndpoints() call before that would hold the apps again.
+	private fun letGoOfApps() {
+		runCatching { debuggerEndpointSource.get()?.letGoOfApps() }
+			.onFailure { logger.error("Failed to let go of the apps that plugins debug", it) }
 	}
 
 	private fun attachFileChangeCallback(

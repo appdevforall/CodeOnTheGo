@@ -168,6 +168,70 @@ class DebuggerEndpointServiceImplTest {
 		assertThrows(java.util.concurrent.CancellationException::class.java) { disabledMidRead.getEndpoints() }
 	}
 
+	private class HoldingSource(
+		private val onRead: () -> Unit = {},
+	) : DebuggerEndpointSource {
+		var held = false
+
+		override fun endpointsFor(projectLocation: String): List<DebuggerEndpoint> {
+			onRead()
+			held = true
+			return emptyList()
+		}
+
+		override fun letGoOfApps() {
+			held = false
+		}
+	}
+
+	@Test
+	fun `closing lets go of the apps, and a plugin without the permission lets go of none`() {
+		val holding = HoldingSource()
+		val service = service(source = holding)
+		service.getEndpoints()
+		assertThat(holding.held).isTrue()
+
+		service(permissions = setOf(PluginPermission.NETWORK_ACCESS), source = holding).close()
+		assertThat(holding.held).isTrue()
+
+		service.close()
+		assertThat(holding.held).isFalse()
+	}
+
+	@Test
+	fun `a plugin disabled during a read does not leave the apps held`() {
+		lateinit var disabledMidRead: DebuggerEndpointServiceImpl
+		val holding = HoldingSource(onRead = { disabledMidRead.close() })
+		disabledMidRead = service(source = holding)
+
+		assertThrows(java.util.concurrent.CancellationException::class.java) { disabledMidRead.getEndpoints() }
+		assertThat(holding.held).isFalse()
+	}
+
+	@Test
+	fun `a project closed during a read does not leave the apps held`() {
+		var open: File? = project
+		val holding = HoldingSource(onRead = { open = null })
+		val service = DebuggerEndpointServiceImpl("p", setOf(PluginPermission.DEBUGGER_ENDPOINTS), { open }, { holding }, { false })
+
+		service.getEndpoints()
+		assertThat(holding.held).isFalse()
+	}
+
+	@Test
+	fun `a source that fails to let go does not stop the close`() {
+		val failing =
+			object : DebuggerEndpointSource {
+				override fun endpointsFor(projectLocation: String) = listOf(endpoint)
+
+				override fun letGoOfApps() = throw IllegalStateException("no")
+			}
+		val service = service(source = failing)
+		service.close()
+
+		assertThrows(java.util.concurrent.CancellationException::class.java) { service.getEndpoints() }
+	}
+
 	@Test
 	fun `without a source, as when the app could not set one up, a call fails clearly instead of reporting no apps`() {
 		for (root in listOf(project, null)) {

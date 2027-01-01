@@ -104,9 +104,12 @@ val coreModule =
 		single<DebuggerEndpointSource> {
 			val repository = get<DebuggerEndpointRepository>()
 			val keepAlive = get<AppKeepAlive>()
-			DebuggerEndpointSource { location ->
-				runBlocking { repository.reportedEndpoints(File(location)) }
-					.also { endpoints -> keepAlive.use(endpoints.map { AppKeepAlive.App(it.applicationId, it.port) }) }
+			object : DebuggerEndpointSource {
+				override fun endpointsFor(projectLocation: String) =
+					runBlocking { repository.reportedEndpoints(File(projectLocation)) }
+						.also { endpoints -> keepAlive.use(endpoints.map { AppKeepAlive.App(it.applicationId, it.port) }) }
+
+				override fun letGoOfApps() = keepAlive.letGo()
 			}
 		}
 

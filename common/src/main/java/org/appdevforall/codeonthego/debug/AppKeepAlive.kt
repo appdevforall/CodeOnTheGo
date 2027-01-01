@@ -13,8 +13,8 @@ import kotlin.time.Duration.Companion.seconds
  * Keeps the apps awake whose database debugger is in use (ADFA-7225). Android freezes an app about a
  * minute after it leaves the front, and then its debugger answers nobody.
  *
- * An app is held for [lease] after each [use]. So nobody has to let go of it: when the project closes,
- * the app is uninstalled or the plugin that uses it is disabled, the calls stop, and the hold ends.
+ * An app is held until [letGo], which ends every hold at once when the project closes or a plugin that
+ * uses the apps goes away, and for at most [lease] after the last [use], in case nobody calls [letGo].
  *
  * @param scope runs code that blocks
  */
@@ -58,6 +58,15 @@ class AppKeepAlive(
 		}
 	}
 
+	/** Lets go of every app. An app that is still needed is held again by its next [use]. Returns at once. */
+	fun letGo() {
+		synchronized(uses) {
+			// Ends the keeper, which closes its hold. Cancelled, not closed, so that it takes no use still waiting.
+			uses.values.forEach { it.cancel() }
+			uses.clear()
+		}
+	}
+
 	private suspend fun keep(
 		applicationId: String,
 		ports: Channel<Int>,
@@ -86,7 +95,7 @@ class AppKeepAlive(
 		ports: Channel<Int>,
 	): Int? =
 		synchronized(uses) {
-			ports.tryReceive().getOrNull().also { if (it == null) uses.remove(applicationId) }
+			ports.tryReceive().getOrNull().also { if (it == null) uses.remove(applicationId, ports) }
 		}
 
 	private fun hold(applicationId: String): Hold? =

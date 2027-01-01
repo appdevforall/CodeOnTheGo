@@ -51,10 +51,19 @@ class PluginManagerDebuggerEndpointTest {
 
 	/** The app's source, which setUp installs. */
 	private val source =
-		DebuggerEndpointSource { location ->
-			asked += location
-			if (location == project.canonicalPath) listOf(endpoint) else emptyList()
+		object : DebuggerEndpointSource {
+			override fun endpointsFor(projectLocation: String): List<DebuggerEndpoint> {
+				asked += projectLocation
+				return if (projectLocation == project.canonicalPath) listOf(endpoint) else emptyList()
+			}
+
+			override fun letGoOfApps() {
+				letGo += 1
+				onLetGo()
+			}
 		}
+	private var letGo = 0
+	private var onLetGo: () -> Unit = {}
 
 	private val templatesDir = Environment.TEMPLATES_DIR
 
@@ -92,6 +101,41 @@ class PluginManagerDebuggerEndpointTest {
 
 		assertThat(offMainThread { service.getEndpoints() }).isEmpty()
 		assertThat(asked).isEmpty()
+	}
+
+	@Test
+	fun `closing the project lets go of the apps, once no call can find it any more`() {
+		val service = load("reader", "debugger.endpoints")
+		openInEditor(project)
+		assertThat(letGo).isEqualTo(0)
+		var found: List<DebuggerEndpoint>? = null
+		onLetGo = {
+			onLetGo = {}
+			found = offMainThread { service.getEndpoints() }
+		}
+
+		pluginManager().setEditorProvider(null)
+
+		assertThat(letGo).isAtLeast(1)
+		assertThat(found).isEmpty()
+	}
+
+	@Test
+	fun `disabling or unloading a plugin lets go of the apps, and not for a plugin without the permission`() {
+		load("reader", "debugger.endpoints")
+		load("other", "filesystem.read")
+		openInEditor(project)
+
+		assertThat(pluginManager().disablePlugin("other")).isTrue()
+		assertThat(pluginManager().unloadPlugin("other")).isTrue()
+		assertThat(letGo).isEqualTo(0)
+
+		assertThat(pluginManager().disablePlugin("reader")).isTrue()
+		assertThat(letGo).isEqualTo(1)
+
+		assertThat(pluginManager().enablePlugin("reader")).isTrue()
+		assertThat(pluginManager().unloadPlugin("reader")).isTrue()
+		assertThat(letGo).isEqualTo(2)
 	}
 
 	@Test
