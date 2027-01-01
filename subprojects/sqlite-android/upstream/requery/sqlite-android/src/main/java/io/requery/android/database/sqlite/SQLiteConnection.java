@@ -397,7 +397,10 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
     private void setLocaleFromConfiguration() {
         // Register the localized collators.
         final String newLocale = mConfiguration.locale.toString();
-        nativeRegisterLocalizedCollators(mConnectionPtr, mConfiguration.locale);
+        // Code on the Go (ADFA-7948): ICU, which Android's SQLite gives newLocale to, ignores the script and
+        // extensions in it (sr_RS_#Latn sorts as sr_RS), so leave them out.
+        nativeRegisterLocalizedCollators(mConnectionPtr, new java.util.Locale(mConfiguration.locale.getLanguage(),
+                mConfiguration.locale.getCountry(), mConfiguration.locale.getVariant()));
 
         // If the database is read-only, we cannot modify the android metadata table
         // or existing indexes.

@@ -32,15 +32,15 @@ public class CollationsTest {
 	private static final Locale SWEDISH = new Locale("sv", "SE");
 
 	/**
-	 * German and Swedish first; then English, and languages that sort in a way of their own: "ch" is one letter in Czech, and Turkish has a dotless i.
+	 * German and Swedish first; then English, and languages that sort in a way of their own: "ch" is one letter in Czech, and Turkish has a dotless i. Android's LOCALIZED ignores the last two's script and extension: it sorts Serbian in Latin script as Serbian in Cyrillic, and German phone book order as German.
 	 */
 	private static final Locale[] LOCALES = {GERMAN, SWEDISH, Locale.US, new Locale("cs", "CZ"), new Locale("tr", "TR"), Locale.JAPAN,
-			Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE};
+			Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.forLanguageTag("sr-Latn-RS"), Locale.forLanguageTag("de-DE-u-co-phonebk")};
 
 	private static final String[] NAMES = {"", " ", "-", "1", "10", "2", "Ana", "ana", "ANA", "Aná", "An-a", "An a", "Anna", "Zoe", "zoe", "Zoé",
 			"Zoë", "Ärger", "Arger", "Aerger", "ärger", "Öl", "Ol", "Oel", "Straße", "Strasse", "STRASSE", "Müller", "Muller", "Mueller", "MÜLLER",
 			"Åberg", "Aaberg", "Aberg", "åberg", "Ängström", "Angstrom", "Öberg", "Oberg", "Wall", "Vall", "Zäta", "Øst", "Æble", "chata", "cihla",
-			"hora", "Ilgaz", "ılgaz", "İzmir", "izmir", "あい", "アイ", "ｱｲ", "東京", "北京", "上海", "\uD83D\uDE00", "e\u0301t", "\u00E9t", "et"};
+			"hora", "Ilgaz", "ılgaz", "İzmir", "izmir", "あい", "アイ", "ｱｲ", "東京", "北京", "上海", "\uD83D\uDE00", "e\u0301t", "\u00E9t", "et", "čaj", "ćup", "cvet", "džep", "ljubav", "šal", "žaba", "чај", "ћуп", "љубав", "шал", "жаба"};
 
 	private static final String SORT = "SELECT n FROM t ORDER BY n COLLATE %s, n";
 
