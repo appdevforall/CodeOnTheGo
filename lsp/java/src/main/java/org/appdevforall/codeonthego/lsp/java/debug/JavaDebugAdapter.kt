@@ -350,8 +350,7 @@ internal class JavaDebugAdapter :
 
 			return@withContext BreakpointResponse(
 				request.breakpoints.map { breakpoint ->
-					val current = kept[breakpoint]
-					if (current?.isResolved == true) return@map BreakpointResult.Success(breakpoint, false)
+					kept[breakpoint]?.let { return@map BreakpointResult.Success(breakpoint, !it.isResolved) }
 
 					logger.debug("add breakpoint {}", breakpoint)
 
@@ -373,12 +372,6 @@ internal class JavaDebugAdapter :
 						}
 
 					logger.debug("qualified names: {}", qualifiedNames)
-
-					if (current != null) {
-						// It waits for its class. Only new names can find one that is loaded already.
-						if (current.hasNames(qualifiedNames)) return@map BreakpointResult.Success(breakpoint, true)
-						specList.delete(current)
-					}
 
 					val spec =
 						when (breakpoint) {

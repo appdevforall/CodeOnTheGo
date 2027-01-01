@@ -97,8 +97,9 @@ internal class BreakpointSpec : EventRequestSpec {
 		}
 	}
 
-	/** Whether this spec looks for its class under exactly these [names]. */
-	fun hasNames(names: List<String>): Boolean = (refSpec as? SourceReferenceTypeSpec)?.qualifiedNames == names
+	/** Whether it is set, or will be when its class loads. A class that is loaded already is found only by name. */
+	val isSettled: Boolean
+		get() = isResolved || (!hasFailed && !(refSpec as? SourceReferenceTypeSpec)?.qualifiedNames.isNullOrEmpty())
 
 	override fun resolveEventRequest(
 		vm: VirtualMachine,

@@ -45,6 +45,7 @@ internal class EventRequestSpecList(
 				} catch (err: Exception) {
 					// TODO: Add something get specific error messages for these exceptions
 					logger.error("Unable to set deferred: {}", spec, err)
+					spec.hasFailed = true
 					failure = true
 				}
 			}
@@ -80,6 +81,7 @@ internal class EventRequestSpecList(
 			true
 		} catch (err: Exception) {
 			logger.warn("Unable to set: {}", spec, err)
+			spec.hasFailed = true
 			if (rethrow) throw err
 			false
 		}
@@ -105,7 +107,7 @@ internal class EventRequestSpecList(
 	}
 
 	/**
-	 * Delete all breakpoints, except those in [wanted].
+	 * Delete all breakpoints, except those in [wanted] that are [settled][BreakpointSpec.isSettled].
 	 *
 	 * Setting one again finds only classes that are known by name. A breakpoint in a callback or a
 	 * lambda would be lost if its class is loaded by then, because no prepare event comes for it any more.
@@ -116,7 +118,7 @@ internal class EventRequestSpecList(
 		val kept = mutableMapOf<BreakpointDefinition, BreakpointSpec>()
 		for (spec in eventRequestSpecs().filterIsInstance<BreakpointSpec>()) {
 			val definition = wanted.firstOrNull(spec::isSameAsDef)
-			if (definition != null) {
+			if (definition != null && spec.isSettled) {
 				kept[definition] = spec
 				continue
 			}

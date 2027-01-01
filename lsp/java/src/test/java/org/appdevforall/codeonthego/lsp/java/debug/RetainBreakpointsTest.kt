@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.InternalException
+import com.sun.jdi.ReferenceType
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.request.BreakpointRequest
 import com.sun.jdi.request.ClassPrepareRequest
@@ -21,7 +23,11 @@ class RetainBreakpointsTest {
 			if (name == "deleteEventRequest") deleted += args.single()
 			if (name == "createClassPrepareRequest") prepareRequest else null
 		}
-	private val specs = EventRequestSpecList(fake<VirtualMachine> { _, _ -> requestManager })
+	private var loadedClasses: () -> List<ReferenceType> = { emptyList() }
+	private val specs =
+		EventRequestSpecList(
+			fake<VirtualMachine> { name, _ -> if (name == "classesByName") loadedClasses() else requestManager },
+		)
 
 	@Test
 	fun `a breakpoint that is set and still wanted keeps its request`() {
@@ -57,6 +63,28 @@ class RetainBreakpointsTest {
 		assertThat(deleted).isEmpty()
 	}
 
+	@Test
+	fun `a waiting breakpoint is set again when the name of its class was not known`() {
+		newSpec(FIRST, line = 3, names = emptyList()).also(specs::addEagerlyResolve)
+
+		val kept = specs.retainBreakpoints(listOf(definition(FIRST, line = 3)))
+
+		assertThat(kept).isEmpty()
+		assertThat(specs.eventRequestSpecs()).isEmpty()
+		assertThat(deleted).containsExactly(prepareRequest)
+	}
+
+	@Test
+	fun `a breakpoint that could not be set is set again`() {
+		loadedClasses = { throw InternalException() }
+		newSpec(FIRST, line = 3).also(specs::addEagerlyResolve)
+
+		val kept = specs.retainBreakpoints(listOf(definition(FIRST, line = 3)))
+
+		assertThat(kept).isEmpty()
+		assertThat(specs.eventRequestSpecs()).isEmpty()
+	}
+
 	private fun setBreakpoint(
 		source: Source,
 		line: Int,
@@ -70,7 +98,8 @@ class RetainBreakpointsTest {
 	private fun newSpec(
 		source: Source,
 		line: Int,
-	) = specs.createBreakpoint(source, lineNumber = line + 1)
+		names: List<String> = listOf("com.example.Name"),
+	) = specs.createBreakpoint(source, lineNumber = line + 1, qualifiedNames = names)
 
 	private fun definition(
 		source: Source,
