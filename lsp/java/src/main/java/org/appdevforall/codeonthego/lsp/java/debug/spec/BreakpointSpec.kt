@@ -80,7 +80,8 @@ internal class BreakpointSpec : EventRequestSpec {
 		return when (def) {
 			is PositionalBreakpoint -> {
 				(this.data as? BreakpointData.Global)?.let { global ->
-					global.lineNumber == def.line
+					// The IDE counts lines from 0, JDI from 1.
+					global.lineNumber == def.line + 1
 				} ?: false
 			}
 

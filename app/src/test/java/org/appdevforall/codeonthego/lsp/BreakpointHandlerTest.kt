@@ -6,6 +6,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
@@ -16,14 +19,12 @@ import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.repositories.BreakpointRepository
-import org.junit.After
-import org.junit.Before
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.junit.runners.JUnit4
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -31,20 +32,21 @@ import java.util.concurrent.TimeUnit
  * The debugger replaces all its breakpoints with each list it gets, so a list without the breakpoints
  * of the other files switches those off.
  */
-@RunWith(JUnit4::class)
 class BreakpointHandlerTest {
-	@get:Rule
-	val tmp = TemporaryFolder()
+	@TempDir
+	lateinit var tmp: File
 
+	private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+	private val scope = CoroutineScope(dispatcher)
+	private val handler = BreakpointHandler(scope)
 	private val sent = LinkedBlockingQueue<List<BreakpointDefinition>>()
-	private val handler = BreakpointHandler()
 	private lateinit var first: File
 	private lateinit var second: File
 	private lateinit var changed: File
 
-	@Before
+	@BeforeEach
 	fun setUp() {
-		val root = tmp.root.canonicalFile
+		val root = tmp.canonicalFile
 		first = root.resolve("First.kt").apply { writeText("") }
 		second = root.resolve("Second.java").apply { writeText("") }
 		changed = root.resolve("Changed.kt").apply { writeText("") }
@@ -56,8 +58,13 @@ class BreakpointHandlerTest {
 		coEvery { BreakpointRepository.saveBreakpoints(any(), any()) } returns Unit
 	}
 
-	@After
-	fun tearDown() = unmockkAll()
+	@AfterEach
+	fun tearDown() {
+		// Also stops the save that waits for a second, before its mocks are gone.
+		scope.cancel()
+		dispatcher.close()
+		unmockkAll()
+	}
 
 	@Test
 	fun `adding a breakpoint sends those of the other files too`() {

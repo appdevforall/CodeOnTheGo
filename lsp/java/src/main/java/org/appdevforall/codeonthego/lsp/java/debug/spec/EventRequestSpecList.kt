@@ -4,6 +4,7 @@ import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.event.ClassPrepareEvent
 import com.sun.jdi.request.BreakpointRequest
+import org.appdevforall.codeonthego.lsp.debug.model.BreakpointDefinition
 import org.appdevforall.codeonthego.lsp.debug.model.Source
 import org.slf4j.LoggerFactory
 import java.util.Collections
@@ -101,6 +102,32 @@ internal class EventRequestSpecList(
 				return false
 			}
 		}
+	}
+
+	/**
+	 * Delete all breakpoints, except those in [wanted] that are set in the app already.
+	 *
+	 * Setting one again finds only classes that are known by name. A breakpoint in a callback or a
+	 * lambda would be lost, because its class is loaded and no prepare event comes for it any more.
+	 *
+	 * @return The definitions whose breakpoint stays.
+	 */
+	fun retainBreakpoints(wanted: List<BreakpointDefinition>): List<BreakpointDefinition> {
+		val kept = mutableListOf<BreakpointDefinition>()
+		for (spec in eventRequestSpecs().filterIsInstance<BreakpointSpec>()) {
+			val definition = wanted.firstOrNull(spec::isSameAsDef)
+			if (spec.isResolved && definition != null) {
+				kept += definition
+				continue
+			}
+
+			try {
+				delete(spec)
+			} catch (e: Exception) {
+				logger.error("failed to remove breakpoint {}", spec, e)
+			}
+		}
+		return kept
 	}
 
 	/**

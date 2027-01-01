@@ -240,15 +240,22 @@ class IDEDebugClientImpl(
 
 				clientScope.launch {
 					clientOrNull?.also { client ->
-						val response =
-							client.adapter.setBreakpoints(
-								BreakpointRequest(
-									remoteClient = client,
-									breakpoints = breakpoints,
-								),
-							)
+						try {
+							val response =
+								client.adapter.setBreakpoints(
+									BreakpointRequest(
+										remoteClient = client,
+										breakpoints = breakpoints,
+									),
+								)
 
-						logger.debug("breakpoint result: {}", response.results)
+							logger.debug("breakpoint result: {}", response.results)
+						} catch (e: CancellationException) {
+							throw e
+						} catch (e: Exception) {
+							// The app can end at any moment.
+							logger.error("Failed to update the breakpoints", e)
+						}
 					} ?: logger.info("client ${client.name} disconnected while updating breakpoints")
 				}
 			} ?: logger.info("deferring breakpoint update, no clients connected")

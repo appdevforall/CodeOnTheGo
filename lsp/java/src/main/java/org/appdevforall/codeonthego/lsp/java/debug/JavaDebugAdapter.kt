@@ -19,6 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.debug.DebugClientConnectionResult
@@ -41,7 +43,6 @@ import org.appdevforall.codeonthego.lsp.debug.model.ThreadInfoResult
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadListRequestParams
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadListResponse
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
-import org.appdevforall.codeonthego.lsp.java.debug.spec.BreakpointSpec
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asDepthInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asJdiInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asLspLocation
@@ -68,6 +69,9 @@ internal class JavaDebugAdapter :
 
 	private val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
+
+	/** Lists of breakpoints are applied one at a time: two at once would mix their changes. */
+	private val breakpointsMutex = Mutex()
 
 	private var listenerThread: JDWPListenerThread? = null
 	private var _listenerState: ListenerState? = null
@@ -325,6 +329,9 @@ internal class JavaDebugAdapter :
 		}
 
 	override suspend fun setBreakpoints(request: BreakpointRequest): BreakpointResponse =
+		breakpointsMutex.withLock { applyBreakpoints(request) }
+
+	private suspend fun applyBreakpoints(request: BreakpointRequest): BreakpointResponse =
 		withContext(Dispatchers.IO) {
 			val vm = connVm()
 
@@ -339,23 +346,12 @@ internal class JavaDebugAdapter :
 			}
 
 			val specList = vm.eventRequestSpecList!!
-			val allSpecs =
-				specList
-					.eventRequestSpecs()
-					.filterIsInstance<BreakpointSpec>()
-
-			allSpecs.forEach { spec ->
-				try {
-					// delete() removes the spec from the list as well as retiring its requests;
-					// remove() alone leaves it in requestSpecs, which only ever grew.
-					specList.delete(spec)
-				} catch (e: Throwable) {
-					logger.error("failed to remove breakpoint {}", spec)
-				}
-			}
+			val kept = specList.retainBreakpoints(request.breakpoints)
 
 			return@withContext BreakpointResponse(
 				request.breakpoints.map { breakpoint ->
+					if (breakpoint in kept) return@map BreakpointResult.Success(breakpoint, false)
+
 					logger.debug("add breakpoint {}", breakpoint)
 
 					val sourcePath = Paths.get(breakpoint.source.path)
