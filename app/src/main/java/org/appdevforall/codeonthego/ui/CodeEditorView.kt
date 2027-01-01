@@ -539,10 +539,11 @@ class CodeEditorView(
 			markUnmodified()
 			postRead(file)
 
+			// First, because the scroll to the selection depends on the height of a row.
+			configureEditorIfNeeded()
+
 			ideEditor.validateRange(selection)
 			ideEditor.setSelection(selection)
-
-			configureEditorIfNeeded()
 		}
 	}
 

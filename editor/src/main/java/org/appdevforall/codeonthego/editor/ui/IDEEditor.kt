@@ -659,6 +659,17 @@ open class IDEEditor
 			scrollAboveCover(line, column, skipAnimation)
 		}
 
+		override fun onSizeChanged(
+			w: Int,
+			h: Int,
+			oldWidth: Int,
+			oldHeight: Int,
+		) {
+			super.onSizeChanged(w, h, oldWidth, oldHeight)
+			// The keyboard has opened. The bottom panel is laid out after this editor, so its position counts later.
+			if (h < oldHeight && coveredHeight != null) post { cursor?.let { uncoverLine(it.rightLine) } }
+		}
+
 		/** Scrolls [line] above the view that has just covered it. Does nothing if it was not in view. */
 		fun uncoverLine(line: Int) {
 			if (isReleased || line >= lineCount) return
@@ -674,7 +685,9 @@ open class IDEEditor
 		) {
 			val covered = coveredHeight?.invoke() ?: return
 			val visible = height - covered
-			if (covered <= 0 || visible < rowHeight * 2) return
+			// The superclass keeps this much above the position, so aiming lower would undo its scroll.
+			val topHeight = rowHeight * if (props.stickyScroll) props.stickyScrollMaxLines else 2
+			if (covered <= 0 || visible < topHeight) return
 
 			val rowBottom = layout.getCharLayoutOffset(line, column)[0].toInt()
 			if (rowBottom <= targetOffsetY + visible) return
@@ -684,7 +697,7 @@ open class IDEEditor
 			val extraSpace = ((covered + rowHeight) / height.toFloat()).coerceAtMost(1f)
 			if (verticalExtraSpaceFactor < extraSpace) verticalExtraSpaceFactor = extraSpace
 
-			val targetY = (rowBottom - visible + rowHeight).coerceIn(0, scrollMaxY)
+			val targetY = (rowBottom - (visible - rowHeight).coerceAtLeast(topHeight)).coerceIn(0, scrollMaxY)
 			scroller.forceFinished(true)
 			dispatchEvent(ScrollEvent(this, offsetX, offsetY, targetX, targetY, ScrollEvent.CAUSE_MAKE_POSITION_VISIBLE))
 			scroller.startScroll(offsetX, offsetY, targetX - offsetX, targetY - offsetY)

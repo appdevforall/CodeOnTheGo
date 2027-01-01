@@ -109,6 +109,35 @@ class CoveredHeightScrollTest {
 		assertThat(editor.offsetY).isEqualTo(0)
 	}
 
+	@Test
+	fun `the cursor stays visible when the keyboard opens and the panel moves up after the editor`() {
+		val editor = editorWithLines(100)
+		editor.setSelection(50, 0)
+		finishScroll(editor)
+
+		var covered = 0
+		editor.coveredHeight = { covered }
+		editor.layout(0, 0, 1080, HEIGHT_WITH_KEYBOARD)
+		covered = COVERED_WITH_KEYBOARD
+		ShadowLooper.idleMainLooper()
+		finishScroll(editor)
+
+		assertThat(rowBottom(editor, 50)).isAtMost((HEIGHT_WITH_KEYBOARD - COVERED_WITH_KEYBOARD).toFloat())
+	}
+
+	@Test
+	fun `sticky header lines do not hide the line when few rows fit above the panel`() {
+		val editor = editorWithLines(100)
+		editor.props.stickyScroll = true
+		val stickyHeight = editor.rowHeight * editor.props.stickyScrollMaxLines
+		editor.coveredHeight = { HEIGHT - stickyHeight - editor.rowHeight / 2 }
+
+		editor.setSelection(50, 0)
+		finishScroll(editor)
+
+		assertThat(rowBottom(editor, 50)).isEqualTo(stickyHeight.toFloat())
+	}
+
 	private fun editorWithLines(count: Int): IDEEditor {
 		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 		val editor = IDEEditor(activity)
@@ -128,13 +157,19 @@ class CoveredHeightScrollTest {
 		editor: IDEEditor,
 		line: Int,
 	) {
-		val rowBottom = editor.layout.getCharLayoutOffset(line, 0)[0] - editor.offsetY
-		assertThat(rowBottom).isAtLeast(editor.rowHeight.toFloat())
-		assertThat(rowBottom).isAtMost((HEIGHT - COVERED).toFloat())
+		assertThat(rowBottom(editor, line)).isAtLeast(editor.rowHeight.toFloat())
+		assertThat(rowBottom(editor, line)).isAtMost((HEIGHT - COVERED).toFloat())
 	}
+
+	private fun rowBottom(
+		editor: IDEEditor,
+		line: Int,
+	) = editor.layout.getCharLayoutOffset(line, 0)[0] - editor.offsetY
 
 	private companion object {
 		const val HEIGHT = 1000
 		const val COVERED = 600
+		const val HEIGHT_WITH_KEYBOARD = 800
+		const val COVERED_WITH_KEYBOARD = 500
 	}
 }
