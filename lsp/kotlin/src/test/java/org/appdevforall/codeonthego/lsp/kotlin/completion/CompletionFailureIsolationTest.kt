@@ -211,6 +211,17 @@ internal class CompletionFailureIsolationTest : KtLspTest() {
 	}
 
 	@Test
+	fun `stack overflows that end in different frames are reported once`() {
+		listOf("first", "second").forEach { method ->
+			val overflow = StackOverflowError()
+			overflow.stackTrace = arrayOf(StackTraceElement("Resolver", method, "Resolver.kt", 1))
+			CompletionFailures.record("overflowing source", RuntimeException(overflow))
+		}
+
+		verifyReports(1) { ofType<RuntimeException>() }
+	}
+
+	@Test
 	fun `a scope extension whose receiver cannot be read keeps the other callables`() {
 		failReceiverTypeOf("depBroken")
 

@@ -45,11 +45,17 @@ internal object CompletionFailures {
 		source: String,
 		error: Throwable,
 	) {
-		if (known.size >= MAX_KNOWN_FAILURES || !known.add(keyOf(source, error))) {
-			// Without the throwable: the IDE logger formats its whole stack trace, on every keystroke.
+		val key = keyOf(source, error)
+		// Without the throwable below: the IDE logger formats its whole stack trace, on every keystroke.
+		if (key in known) {
 			logger.debug("Completion source '{}' failed again: {}", source, error.javaClass.name)
 			return
 		}
+		if (known.size >= MAX_KNOWN_FAILURES) {
+			logger.debug("Completion source '{}' failed, not reported, the limit is reached: {}", source, error.javaClass.name)
+			return
+		}
+		if (!known.add(key)) return
 
 		if (error.isMissingClasspathFile()) {
 			// Expected while a build replaces a dependency JAR; see isMissingClasspathFile.
@@ -70,6 +76,8 @@ internal object CompletionFailures {
 		error: Throwable,
 	): String {
 		val root = generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).last()
-		return "$source|${error.javaClass.name}|${root.javaClass.name}|${root.stackTrace.firstOrNull()}"
+		// A stack overflow ends in whichever frame the stack ran out in, a different one each time.
+		val frame = if (root is StackOverflowError) null else root.stackTrace.firstOrNull()
+		return "$source|${error.javaClass.name}|${root.javaClass.name}|$frame"
 	}
 }
