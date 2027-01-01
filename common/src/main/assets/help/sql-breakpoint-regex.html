@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regular expressions for SQL breakpoints</title>
+<style>
+:root { color-scheme: light dark; --back: #fff; --text: #1c1b1f; --box: #f0edf4; --yes: #1b6e2c; --no: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --back: #1c1b1f; --text: #e6e1e5; --box: #2f2d33; --yes: #7ddb8c; --no: #ffb4ab; } }
+body { margin: 1rem; background: var(--back); color: var(--text); font-family: sans-serif; line-height: 1.45; overflow-wrap: anywhere; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.2rem; margin-top: 2rem; }
+h3 { font-size: 1rem; margin: 0; }
+code { font-family: monospace; white-space: pre-wrap; }
+h3 code { font-size: 1.1rem; }
+.example { background: var(--box); border-radius: 8px; padding: 12px; margin: 12px 0; }
+.example p { margin: 0.4rem 0; }
+.example ul { list-style: none; margin: 0; padding: 0; }
+.yes::before { content: "Matches: "; color: var(--yes); font-weight: bold; }
+.no::before { content: "No match: "; color: var(--no); font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Regular expressions for SQL breakpoints</h1>
+<p>A regular expression is a pattern for text. A breakpoint uses one to pick the statements, tables or columns to stop at.</p>
+<ul>
+	<li><b>Statement text:</b> the pattern can match anywhere in the statement.</li>
+	<li><b>Table and column names:</b> the pattern must match the whole name.</li>
+	<li>Capital and small letters are the same in both.</li>
+	<li>The text is what the app wrote. A value that the app passes separately shows as <code>?</code>, so a pattern cannot find the value itself.</li>
+</ul>
+<h2>Building blocks</h2>
+	<section class="example" data-in="text">
+		<h3><code>limit</code></h3>
+		<p>Ordinary letters and digits match themselves, in capitals or not.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo LIMIT 18</code></li>
+			<li class="no"><code>SELECT * FROM foo</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>user.</code></h3>
+		<p>A dot is any one character.</p>
+		<ul>
+			<li class="yes"><code>users</code></li>
+			<li class="yes"><code>user2</code></li>
+			<li class="no"><code>user</code></li>
+			<li class="no"><code>user_log</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>user.*</code></h3>
+		<p><code>.*</code> is any number of characters, also none.</p>
+		<ul>
+			<li class="yes"><code>user</code></li>
+			<li class="yes"><code>users</code></li>
+			<li class="yes"><code>user_log</code></li>
+			<li class="no"><code>app_user</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>user.+</code></h3>
+		<p><code>.+</code> is at least one character.</p>
+		<ul>
+			<li class="yes"><code>users</code></li>
+			<li class="yes"><code>user_log</code></li>
+			<li class="no"><code>user</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>users?</code></h3>
+		<p><code>?</code> after a character makes it optional.</p>
+		<ul>
+			<li class="yes"><code>user</code></li>
+			<li class="yes"><code>users</code></li>
+			<li class="no"><code>user2</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>user|account</code></h3>
+		<p><code>|</code> means or.</p>
+		<ul>
+			<li class="yes"><code>user</code></li>
+			<li class="yes"><code>account</code></li>
+			<li class="no"><code>users</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>(user|account)_log</code></h3>
+		<p>Parentheses make a group.</p>
+		<ul>
+			<li class="yes"><code>user_log</code></li>
+			<li class="yes"><code>account_log</code></li>
+			<li class="no"><code>user</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>log[123]</code></h3>
+		<p>Square brackets are one of the characters in them.</p>
+		<ul>
+			<li class="yes"><code>log1</code></li>
+			<li class="yes"><code>log3</code></li>
+			<li class="no"><code>log4</code></li>
+			<li class="no"><code>log12</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>log[0-9]+</code></h3>
+		<p>A hyphen in them makes a range. <code>+</code> means one or more.</p>
+		<ul>
+			<li class="yes"><code>log4</code></li>
+			<li class="yes"><code>log12</code></li>
+			<li class="no"><code>log</code></li>
+			<li class="no"><code>log_a</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>[^_]+</code></h3>
+		<p><code>^</code> first in the brackets means any character but these.</p>
+		<ul>
+			<li class="yes"><code>users</code></li>
+			<li class="no"><code>user_log</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>log\d{2,3}</code></h3>
+		<p><code>\d</code> is a digit. <code>{2,3}</code> means two or three times; <code>{2}</code> means exactly two.</p>
+		<ul>
+			<li class="yes"><code>log12</code></li>
+			<li class="yes"><code>log123</code></li>
+			<li class="no"><code>log1</code></li>
+			<li class="no"><code>log1234</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>order\s+by</code></h3>
+		<p><code>\s</code> is a space, a tab or a line break.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo ORDER  BY bar</code></li>
+			<li class="no"><code>SELECT * FROM orders</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>\bbar\b</code></h3>
+		<p><code>\b</code> is the start or the end of a word. An underscore is part of a word.</p>
+		<ul>
+			<li class="yes"><code>SELECT bar FROM foo</code></li>
+			<li class="no"><code>SELECT bar_id FROM foo</code></li>
+			<li class="no"><code>SELECT rebar FROM foo</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>^select</code></h3>
+		<p><code>^</code> is the start of the text.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo</code></li>
+			<li class="no"><code>INSERT INTO foo SELECT * FROM bar</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>desc$</code></h3>
+		<p><code>$</code> is the end of the text.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo ORDER BY bar DESC</code></li>
+			<li class="no"><code>SELECT * FROM foo ORDER BY bar DESC LIMIT 5</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>limit \?</code></h3>
+		<p>A backslash makes the next sign ordinary. These signs need one: <code>. * + ? ( ) [ ] { } | ^ $ \</code></p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo LIMIT ?</code></li>
+			<li class="no"><code>SELECT * FROM foo LIMIT 18</code></li>
+		</ul>
+	</section>
+<h2>Ready to use</h2>
+	<section class="example" data-in="text">
+		<h3><code>^\s*(insert|update|delete|replace)\b</code></h3>
+		<p>Statements that change rows.</p>
+		<ul>
+			<li class="yes"><code>UPDATE foo SET bar = ?</code></li>
+			<li class="yes"><code>INSERT INTO foo VALUES (?)</code></li>
+			<li class="no"><code>SELECT * FROM foo</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>limit [12][0-9];</code></h3>
+		<p>A limit from 10 to 29, then a semicolon.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo LIMIT 18;</code></li>
+			<li class="no"><code>SELECT * FROM foo LIMIT 1;</code></li>
+			<li class="no"><code>SELECT * FROM foo LIMIT 18</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>^\s*(update|delete)\b(?![\s\S]*\bwhere\b)</code></h3>
+		<p>An update or delete without <code>WHERE</code>. <code>(?!...)</code> means that this does not follow.</p>
+		<ul>
+			<li class="yes"><code>DELETE FROM foo</code></li>
+			<li class="no"><code>DELETE FROM foo WHERE id = ?</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="text">
+		<h3><code>like '%</code></h3>
+		<p>A search that starts with a wildcard, which SQLite cannot speed up with an index.</p>
+		<ul>
+			<li class="yes"><code>SELECT * FROM foo WHERE bar LIKE '%abc'</code></li>
+			<li class="no"><code>SELECT * FROM foo WHERE bar LIKE 'abc%'</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>(?!android_|room_).*</code></h3>
+		<p>Every table but those whose names start with one of these.</p>
+		<ul>
+			<li class="yes"><code>users</code></li>
+			<li class="no"><code>android_metadata</code></li>
+			<li class="no"><code>room_master_table</code></li>
+		</ul>
+	</section>
+	<section class="example" data-in="name">
+		<h3><code>(.*_)?id</code></h3>
+		<p>A column named <code>id</code>, or one that ends in <code>_id</code>.</p>
+		<ul>
+			<li class="yes"><code>id</code></li>
+			<li class="yes"><code>user_id</code></li>
+			<li class="no"><code>paid</code></li>
+		</ul>
+	</section>
+<h2>Common mistakes</h2>
+<ul>
+	<li><code>%</code> and <code>_</code> are wildcards only in SQL's <code>LIKE</code>. Here, write <code>.*</code> and <code>.</code> instead.</li>
+	<li><code>*</code> alone is not a pattern. For everything, write <code>.*</code></li>
+	<li>A dot does not match a line break. In a statement of several lines, write <code>[\s\S]*</code> instead of <code>.*</code></li>
+	<li>A space matches one space only. Where there can be more, or a line break, write <code>\s+</code></li>
+</ul>
+</body>
+</html>
