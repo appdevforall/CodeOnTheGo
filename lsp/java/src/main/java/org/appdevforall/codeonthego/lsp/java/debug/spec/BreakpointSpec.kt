@@ -97,6 +97,9 @@ internal class BreakpointSpec : EventRequestSpec {
 		}
 	}
 
+	/** Whether this spec looks for its class under exactly these [names]. */
+	fun hasNames(names: List<String>): Boolean = (refSpec as? SourceReferenceTypeSpec)?.qualifiedNames == names
+
 	override fun resolveEventRequest(
 		vm: VirtualMachine,
 		refType: ReferenceType,
