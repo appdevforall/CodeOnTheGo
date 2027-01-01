@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import java.io.File;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -142,6 +143,8 @@ public class CollationsTest {
 	@Before
 	public void before() {
 		defaultLocale = Locale.getDefault();
+		// Android 9's Java ICU misreads a default locale with an extension if that is the first locale with one in the process (see README.md). This one comes first, and isn't the default.
+		Collator.getInstance(Locale.forLanguageTag("es-ES-u-co-trad"));
 		Context context = ApplicationProvider.getApplicationContext();
 		file = context.getDatabasePath("collations.db");
 		file.getParentFile().mkdirs();
