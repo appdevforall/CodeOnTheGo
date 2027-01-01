@@ -200,6 +200,25 @@ class AppKeepAliveTest {
 		}
 
 	@Test
+	fun `a new process that comes while the old one settles gets the whole time to start`() =
+		runTest {
+			val keepAlive = keepAlive(settle = 3.seconds)
+			use(keepAlive)
+			advanceTimeBy(2.seconds)
+			phone.listening.clear()
+			phone.listening += PORT + 1
+			use(keepAlive, AppKeepAlive.App(ID, PORT + 1))
+			advanceTimeBy(2.seconds)
+			assertThat(phone.holds).isEmpty()
+			advanceTimeBy(2.seconds)
+			assertThat(phone.held()).containsExactly(ID)
+
+			// Held for the new port: another use of it keeps the hold.
+			use(keepAlive, AppKeepAlive.App(ID, PORT + 1))
+			assertThat(phone.holds).hasSize(1)
+		}
+
+	@Test
 	fun `an app that ends while it starts is not held, which would start it again`() =
 		runTest {
 			val keepAlive = keepAlive(settle = 3.seconds)

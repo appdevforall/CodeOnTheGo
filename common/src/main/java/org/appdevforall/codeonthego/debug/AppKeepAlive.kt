@@ -43,7 +43,7 @@ class AppKeepAlive(
 
 		/**
 		 * Whether Code on the Go is important enough now that Android doesn't freeze an app that it holds.
-		 * Android ends an app that it froze itself and that then gets a call, so such an app must not be woken.
+		 * Android can end an app that it froze itself and that then gets a call, so such an app must not be woken.
 		 */
 		fun keepsAwake(): Boolean
 	}
@@ -116,8 +116,8 @@ class AppKeepAlive(
 			// A port that refuses belongs to a process that has ended, and a hold would start the app again.
 			if (system.isListening(firstPort)) {
 				var port = firstPort
-				// Receives while it waits, so that letGo() ends the wait.
-				withTimeoutOrNull(settle) { while (true) port = ports.receive() }
+				// Receives while it waits, so that letGo() ends the wait. A new port is a new process: it gets the whole time.
+				while (true) port = withTimeoutOrNull(settle) { ports.receiveOtherThan(port) } ?: break
 				if (system.isListening(port)) system.hold(applicationId)?.let { Held(it, port) } else null
 			} else {
 				null
@@ -128,6 +128,10 @@ class AppKeepAlive(
 			log.warn("Cannot hold {}; Android may freeze it in the background", applicationId, e)
 			null
 		}
+
+	private suspend fun Channel<Int>.receiveOtherThan(port: Int): Int {
+		while (true) receive().let { if (it != port) return it }
+	}
 
 	private inner class Held(
 		private val hold: Hold,
