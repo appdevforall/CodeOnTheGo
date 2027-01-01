@@ -55,11 +55,19 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 * Every format here works on Android 9, CoGo's minimum. A format added later that needs a newer Android must warn the user who adds such a file. Nothing needs the warning today.
 * Windows `.cur` and `.ico` files, and sounds in other WAV encodings, are converted during Windows theme import.
 
+## Privacy (not built)
+
+* A theme has no unique ID and no timestamp. Its name, ignoring case, identifies it; renaming it in CoGo updates the saved choices. A renamed theme imports as a second copy.
+* Export writes a new database, so deleted values don't survive in the file's free pages.
+* Export gives every zip entry the same fixed date and no extra fields.
+* Export strips hidden tags from images and sounds: location, camera, dates, author, comments, cover art.
+* Export does not alter fonts, which their license may forbid. It shows the names and notices stored in each font before sharing.
+
 ## Sharing (not built)
 
 * Export: check that `Asset` rows and files match one to one, copy `theme.db` without indexes and triggers, zip the folder with no compression, check that the zip is within 10 MB, then Brotli.
 * Import: decompress Brotli, stopping and refusing past 10 MB, before reading the zip. Refuse compressed zip entries, which could expand past the limit.
-* Then allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name and inserting `Theme` last; then run the one-to-one check. Nothing stored in the received database runs. A color role or slot this version doesn't know is skipped, and the user is told.
+* Then allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name; then run the one-to-one check. Nothing stored in the received database runs. A color role or slot this version doesn't know is skipped, and the user is told.
 
 ## Not enforced
 

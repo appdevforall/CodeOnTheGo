@@ -10,9 +10,7 @@ BEGIN
     SELECT RAISE(ABORT, 'Theme.description is not clean text') WHERE NOT isCleanText(NEW.description, 1000, 1);
     SELECT RAISE(ABORT, 'Theme.license is not clean text') WHERE NOT isCleanText(NEW.license, 80, 0);
     SELECT RAISE(ABORT, 'Theme holds one row') WHERE (SELECT count(*) FROM Theme) > 1;
-    SELECT RAISE(ABORT, 'Theme.id must be positive') WHERE NEW.id < 1;
     SELECT RAISE(ABORT, 'Theme.formatVersion must be at least 1') WHERE NEW.formatVersion < 1;
-    SELECT RAISE(ABORT, 'Theme.modifiedMillis must not be negative') WHERE NEW.modifiedMillis < 0;
 END;
 
 CREATE TRIGGER ThemeUpdateCheck AFTER UPDATE ON Theme
@@ -22,14 +20,7 @@ BEGIN
     SELECT RAISE(ABORT, 'Theme.description is not clean text') WHERE NOT isCleanText(NEW.description, 1000, 1);
     SELECT RAISE(ABORT, 'Theme.license is not clean text') WHERE NOT isCleanText(NEW.license, 80, 0);
     SELECT RAISE(ABORT, 'Theme holds one row') WHERE (SELECT count(*) FROM Theme) > 1;
-    SELECT RAISE(ABORT, 'Theme.id must be positive') WHERE NEW.id < 1;
     SELECT RAISE(ABORT, 'Theme.formatVersion must be at least 1') WHERE NEW.formatVersion < 1;
-    SELECT RAISE(ABORT, 'Theme.modifiedMillis must not be negative') WHERE NEW.modifiedMillis < 0;
-END;
-
-CREATE TRIGGER ThemeUpdateIdCheck AFTER UPDATE ON Theme
-BEGIN
-    SELECT RAISE(ABORT, 'Theme.id cannot change') WHERE NEW.id <> OLD.id;
 END;
 
 CREATE TRIGGER ThemeDeleteCheck BEFORE DELETE ON Theme
@@ -286,177 +277,4 @@ BEGIN
     SELECT RAISE(ABORT, 'a hotspot applies only to cursors') WHERE NOT EXISTS (SELECT 1 FROM ThemeAsset t
         JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
         WHERE t.id = NEW.themeAssetId AND r.name = 'Cursor');
-END;
-
--- Keep Theme.modifiedMillis current. An import inserts the Theme row last, so the
--- sender's date survives.
-
-CREATE TRIGGER ThemeModeInsertTouch AFTER INSERT ON ThemeMode
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeModeUpdateTouch AFTER UPDATE ON ThemeMode
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeModeDeleteTouch AFTER DELETE ON ThemeMode
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeColorInsertTouch AFTER INSERT ON ThemeColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeColorUpdateTouch AFTER UPDATE ON ThemeColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeColorDeleteTouch AFTER DELETE ON ThemeColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneGroupColorInsertTouch AFTER INSERT ON ThemePaneGroupColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneGroupColorUpdateTouch AFTER UPDATE ON ThemePaneGroupColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneGroupColorDeleteTouch AFTER DELETE ON ThemePaneGroupColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneColorInsertTouch AFTER INSERT ON ThemePaneColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneColorUpdateTouch AFTER UPDATE ON ThemePaneColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemePaneColorDeleteTouch AFTER DELETE ON ThemePaneColor
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER AssetInsertTouch AFTER INSERT ON Asset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER AssetUpdateTouch AFTER UPDATE ON Asset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER AssetDeleteTouch AFTER DELETE ON Asset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeAssetInsertTouch AFTER INSERT ON ThemeAsset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeAssetUpdateTouch AFTER UPDATE ON ThemeAsset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeAssetDeleteTouch AFTER DELETE ON ThemeAsset
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeOpacityInsertTouch AFTER INSERT ON ThemeOpacity
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeOpacityUpdateTouch AFTER UPDATE ON ThemeOpacity
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeOpacityDeleteTouch AFTER DELETE ON ThemeOpacity
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeScaleInsertTouch AFTER INSERT ON ThemeScale
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeScaleUpdateTouch AFTER UPDATE ON ThemeScale
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeScaleDeleteTouch AFTER DELETE ON ThemeScale
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER BackgroundBrightnessInsertTouch AFTER INSERT ON BackgroundBrightness
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER BackgroundBrightnessUpdateTouch AFTER UPDATE ON BackgroundBrightness
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER BackgroundBrightnessDeleteTouch AFTER DELETE ON BackgroundBrightness
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeBackgroundFitInsertTouch AFTER INSERT ON ThemeBackgroundFit
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeBackgroundFitUpdateTouch AFTER UPDATE ON ThemeBackgroundFit
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeBackgroundFitDeleteTouch AFTER DELETE ON ThemeBackgroundFit
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER CursorHotspotInsertTouch AFTER INSERT ON CursorHotspot
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER CursorHotspotUpdateTouch AFTER UPDATE ON CursorHotspot
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER CursorHotspotDeleteTouch AFTER DELETE ON CursorHotspot
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
-END;
-
-CREATE TRIGGER ThemeUpdateTouch AFTER UPDATE OF name, author, description, license, formatVersion ON Theme
-BEGIN
-    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
 END;

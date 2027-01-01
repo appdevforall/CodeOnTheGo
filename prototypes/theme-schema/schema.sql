@@ -4,13 +4,11 @@
 
 -- The theme itself. Exactly one row.
 CREATE TABLE Theme (
-    id                   INTEGER NOT NULL PRIMARY KEY,      -- random, made once; follows the theme everywhere
     name                 TEXT NOT NULL,
     author               TEXT NOT NULL,                     -- may be empty
     description          TEXT NOT NULL,                     -- may be empty
     license              TEXT NOT NULL,                     -- may be empty
-    formatVersion        INTEGER NOT NULL,
-    modifiedMillis       INTEGER NOT NULL                   -- Unix epoch, UTC
+    formatVersion        INTEGER NOT NULL
 ) STRICT;
 
 -- Light or Dark.

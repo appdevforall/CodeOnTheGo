@@ -56,25 +56,20 @@ def no(sql, *args):
     except sqlite3.Error as e:
         check(False, 'failed for another reason', repr(args), e)
 
-def modified():
-    return db.execute('SELECT modifiedMillis FROM Theme').fetchone()[0]
-
 ok("INSERT INTO Mode (name) VALUES ('Light'), ('Dark')")
 no("INSERT INTO Mode (name) VALUES ('Dim')")
-theme = "INSERT INTO Theme (id, name, author, description, license, formatVersion, modifiedMillis) VALUES (?, ?, '', '', '', 1, 1000)"
+theme = "INSERT INTO Theme (name, author, description, license, formatVersion) VALUES (?, '', '', '', 1)"
 for bad in ('', ' x', 'x\n', 'a\u202eb', 'Cafe\u0301', 'x' * 81):
-    no(theme, 7, bad)
-no(theme, 7, None)
-ok(theme, 7, 'Caf\u00e9')
-no(theme, 8, 'Second')
+    no(theme, bad)
+no(theme, None)
+ok(theme, 'Caf\u00e9')
+no(theme, 'Second')
 ok('UPDATE Theme SET author = ?, description = ?, license = ?', 'Ada', 'Two\nlines', 'CC0-1.0')
 for column, bad in (('author', 'a\nb'), ('author', None), ('description', 'x' * 1001), ('description', 'a\x07'), ('license', ' x')):
     no(f'UPDATE Theme SET {column} = ?', bad)
-no('UPDATE Theme SET id = 8')
 no('DELETE FROM Theme')
 
 ok('INSERT INTO ThemeMode (modeId) VALUES (1)')
-check(modified() > 1000, 'a change stamps the theme')
 no('INSERT INTO ThemeMode (modeId) VALUES (1)')
 ok("INSERT INTO ColorGroup (name) VALUES ('Editor')")
 ok("INSERT INTO ColorRole (colorGroupId, name) VALUES (1, 'cursor')")
