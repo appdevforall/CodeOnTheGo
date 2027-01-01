@@ -43,7 +43,6 @@ internal class MessageWindow(
 		view =
 			TextView(viewContext).apply {
 				setPadding(padding, padding, padding, padding)
-				setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
 				setTextColor(Color.WHITE)
 				setBackgroundColor(BACKGROUND)
 				gravity = Gravity.CENTER
@@ -54,6 +53,11 @@ internal class MessageWindow(
 		val view = view ?: return
 		view.text = text
 		val activity = screens.top()
+		// The user can change the font size after prepare().
+		if (activity != null) {
+			val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, TEXT_SP, activity.resources.displayMetrics)
+			view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+		}
 		val token = activity?.let(AppScreens::windowToken)
 		if (token == host) return
 		hide()
@@ -68,11 +72,17 @@ internal class MessageWindow(
 		val shownBy = manager ?: return
 		manager = null
 		host = null
-		shownBy.removeViewImmediate(view)
+		try {
+			shownBy.removeViewImmediate(view)
+		} catch (_: IllegalArgumentException) {
+			// Android took it away with its activity, as when the phone is turned.
+		}
 	}
 
 	private companion object {
 		/** Dark red; white text on it has a contrast of over 8 to 1. */
 		const val BACKGROUND = 0xFF8B0000.toInt()
+
+		const val TEXT_SP = 16f
 	}
 }

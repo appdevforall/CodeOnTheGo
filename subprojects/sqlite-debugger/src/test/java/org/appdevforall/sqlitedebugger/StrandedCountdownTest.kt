@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowWindowManagerImpl
 import java.util.concurrent.CountDownLatch
@@ -113,8 +114,47 @@ class StrandedCountdownTest {
 		assertThat(texts(shown)).isEmpty()
 	}
 
-	private fun texts(activity: Activity): List<String> {
+	@Test
+	fun `the window follows a font size that changes after it was prepared`() {
+		val screens = AppScreens()
+		val window = CountdownWindow(ApplicationProvider.getApplicationContext(), screens)
+		window.prepare(30)
+		val before = Robolectric.buildActivity(Activity::class.java).setup().get()
+		screens.onActivityCreated(before, null)
+		window.show(30)
+		val normal = views(before).single().textSize
+		window.hide()
+
+		RuntimeEnvironment.setFontScale(2f)
+		val after = Robolectric.buildActivity(Activity::class.java).setup().get()
+		screens.onActivityCreated(after, null)
+		window.show(29)
+
+		assertThat(views(after).single().textSize).isGreaterThan(normal * 1.5f)
+	}
+
+	@Test
+	fun `a window that Android took away with its activity can be hidden and shown again`() {
+		val screens = AppScreens()
+		val window = CountdownWindow(ApplicationProvider.getApplicationContext(), screens)
+		window.prepare(30)
+		val turned = Robolectric.buildActivity(Activity::class.java).setup().get()
+		screens.onActivityCreated(turned, null)
+		window.show(30)
+		turned.windowManager.removeViewImmediate(views(turned).single())
+		screens.onActivityDestroyed(turned)
+		val next = Robolectric.buildActivity(Activity::class.java).setup().get()
+		screens.onActivityCreated(next, null)
+
+		window.show(29)
+
+		assertThat(texts(next).single()).contains("29 s")
+	}
+
+	private fun texts(activity: Activity): List<String> = views(activity).map { it.text.toString() }
+
+	private fun views(activity: Activity): List<TextView> {
 		val views: List<View> = (shadowOf(activity.windowManager) as ShadowWindowManagerImpl).views
-		return views.filterIsInstance<TextView>().map { it.text.toString() }
+		return views.filterIsInstance<TextView>()
 	}
 }
