@@ -1338,6 +1338,9 @@ open class EditorHandlerActivity :
 			// clamping it corrupts the language server's own Location.
 			val editorView = openFile(file, selection?.let { Range(it) })
 
+			// A tab that was just restored is still empty. When its text comes, so does its saved selection.
+			editorView?.awaitLoaded()
+
 			editorView?.editor?.also { editor ->
 				editor.postInLifecycle {
 					if (selection == null) {

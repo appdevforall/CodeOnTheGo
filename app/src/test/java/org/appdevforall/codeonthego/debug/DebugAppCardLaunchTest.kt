@@ -202,6 +202,8 @@ class DebugAppCardLaunchTest {
 
 		controller.get().findViewById<View>(R.id.debugNow).performClick()
 		assertThat(ShadowToast.getTextOfLatestToast()).contains("tap Debug")
+		// The place of the icon.
+		assertThat(ShadowToast.getTextOfLatestToast()).doesNotContain("^1")
 		controller.destroy()
 	}
 
