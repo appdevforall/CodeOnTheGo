@@ -52,6 +52,9 @@ class IDEDebugClientImpl(
 	@OptIn(DelicateCoroutinesApi::class)
 	private val clientContext = newFixedThreadPoolContext(4, "IDEDebugClient")
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
+
+	/** For the lists of breakpoints, so that they reach the app in the order of the changes. */
+	private val breakpointsContext = clientContext.limitedParallelism(1)
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
@@ -238,7 +241,7 @@ class IDEDebugClientImpl(
 					return@also
 				}
 
-				clientScope.launch {
+				clientScope.launch(breakpointsContext) {
 					clientOrNull?.also { client ->
 						try {
 							val response =
