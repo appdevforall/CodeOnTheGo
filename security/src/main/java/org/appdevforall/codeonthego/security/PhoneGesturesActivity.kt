@@ -68,7 +68,6 @@ class PhoneGesturesActivity :
 	private var pages = arrayListOf<Int>()
 	private var trip = Trip.NOT_YET
 	private var outcome = Outcome.NONE
-	private var pictureShown = false
 
 	private var mostFingers = 0
 	private var detected = false
@@ -91,7 +90,6 @@ class PhoneGesturesActivity :
 		pages = savedInstanceState?.getIntegerArrayList(PAGES) ?: arrayListOf(firstPage())
 		trip = Trip.entries[savedInstanceState?.getInt(TRIP) ?: 0]
 		outcome = Outcome.entries[savedInstanceState?.getInt(OUTCOME) ?: 0]
-		pictureShown = savedInstanceState?.getBoolean(PICTURE) ?: false
 	}
 
 	override fun onSaveInstanceState(outState: Bundle) {
@@ -99,7 +97,6 @@ class PhoneGesturesActivity :
 		outState.putIntegerArrayList(PAGES, pages)
 		outState.putInt(TRIP, trip.ordinal)
 		outState.putInt(OUTCOME, outcome.ordinal)
-		outState.putBoolean(PICTURE, pictureShown)
 	}
 
 	/** Also back from the phone's settings, where a switch may have changed. */
@@ -135,7 +132,6 @@ class PhoneGesturesActivity :
 	private fun newPage() {
 		trip = Trip.NOT_YET
 		outcome = Outcome.NONE
-		pictureShown = false
 		show()
 		findViewById<View>(R.id.scroll).scrollTo(0, 0)
 	}
@@ -267,19 +263,11 @@ class PhoneGesturesActivity :
 	}
 
 	private fun showPicture(picture: Int?) {
-		findViewById<View>(R.id.show_picture).apply {
-			isVisible = picture != null && !pictureShown
-			setOnClickListener {
-				pictureShown = true
-				showPicture(picture)
-			}
-		}
-		val shown = picture.takeIf { pictureShown }
 		findViewById<ImageView>(R.id.picture).apply {
-			isVisible = shown != null
-			setImageResource(shown ?: 0)
+			isVisible = picture != null
+			setImageResource(picture ?: 0)
 		}
-		findViewById<View>(R.id.picture_text).isVisible = shown != null
+		findViewById<View>(R.id.picture_text).isVisible = picture != null
 	}
 
 	private fun title(
@@ -361,7 +349,6 @@ class PhoneGesturesActivity :
 		private const val PAGES = "pages"
 		private const val TRIP = "trip"
 		private const val OUTCOME = "outcome"
-		private const val PICTURE = "picture"
 
 		/** Opens the first step at once, for a phone that is known to have the problem. */
 		fun stepsIntent(context: Context): Intent = Intent(context, PhoneGesturesActivity::class.java).putExtra(STEPS, true)

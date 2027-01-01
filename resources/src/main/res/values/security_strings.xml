@@ -236,8 +236,7 @@
 		different.</string>
 	<string name="phone_gestures_give_up">If you cannot turn off a gesture, do not use the gesture while Instant Hide is on. Save your
 		work often.</string>
-	<string name="phone_gestures_show_picture">Show a picture</string>
-	<string name="phone_gestures_picture">The red box shows what to turn off. The page on your phone can look different.</string>
+	<string name="phone_gestures_picture">The red box shows what to turn off.</string>
 	<string name="phone_gestures_open_settings">Open the phone\'s settings</string>
 	<string name="phone_gestures_cannot_find">I cannot find the switch</string>
 	<!-- Back from the phone's settings: the app read that the switch is off, or still on, or it cannot read the switch and

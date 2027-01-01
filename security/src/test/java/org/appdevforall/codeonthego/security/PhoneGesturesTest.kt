@@ -26,6 +26,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.MotionEvent
 import android.view.View
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -354,19 +355,14 @@ class PhoneGesturesTest {
 	}
 
 	@Test
-	fun `the picture stays hidden until the user asks, and it and the page stay when the screen is recreated`() {
+	fun `a step shows its picture at once, and the page stays when the screen is recreated`() {
 		phone("OPPO")
 		val controller = steps()
 		controller.toSettingsAndBack()
 		controller.get().press(R.id.primary)
-		assertThat(controller.get().text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
-		val picture = { controller.get().findViewById<View>(R.id.picture).isVisible }
-		assertThat(picture()).isFalse()
-
-		controller.get().press(R.id.show_picture)
-		assertThat(picture()).isTrue()
+		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_split_screen)
 		controller.recreate()
-		assertThat(picture()).isTrue()
+		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_split_screen)
 		assertThat(controller.get().text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
 	}
 
@@ -376,7 +372,17 @@ class PhoneGesturesTest {
 		PhoneGestures.record(took = true)
 		val page = page()
 		page.press(R.id.primary)
+		val picture = {
+			controller
+				.get()
+				.findViewById<ImageView>(R.id.picture)
+				.takeIf { it.isVisible }
+				?.let { shadowOf(it.drawable).createdFromResId }
+		}
+		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_screenshot)
 
+
+		assertThat(picture()).isNull()
 		page.onBackPressedDispatcher.onBackPressed()
 		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_title))
 		assertThat(page.isFinishing).isFalse()

@@ -50,14 +50,6 @@
 				android:layout_marginTop="16dp"
 				android:lineSpacingMultiplier="1.15" />
 
-			<com.google.android.material.button.MaterialButton
-				android:id="@+id/show_picture"
-				style="@style/Widget.Material3.Button.OutlinedButton"
-				android:layout_width="match_parent"
-				android:layout_height="wrap_content"
-				android:layout_marginTop="16dp"
-				android:text="@string/phone_gestures_show_picture" />
-
 			<ImageView
 				android:id="@+id/picture"
 				android:layout_width="match_parent"
