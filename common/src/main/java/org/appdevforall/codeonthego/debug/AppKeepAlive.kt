@@ -1,0 +1,131 @@
+package org.appdevforall.codeonthego.debug
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Keeps the apps awake whose database debugger is in use (ADFA-7225). Android freezes an app about a
+ * minute after it leaves the front, and then its debugger answers nobody.
+ *
+ * An app is held for [lease] after each [use]. So nobody has to let go of it: when the project closes,
+ * the app is uninstalled or the plugin that uses it is disabled, the calls stop, and the hold ends.
+ *
+ * @param scope runs code that blocks
+ */
+class AppKeepAlive(
+	private val scope: CoroutineScope,
+	private val system: System,
+	private val lease: Duration = 60.seconds,
+) {
+	/** An app, and the port that its debugger listens on. */
+	data class App(
+		val applicationId: String,
+		val port: Int,
+	)
+
+	interface System {
+		/** Whether something listens on [port] of this phone. True also for an app that is frozen and does not answer. */
+		fun isListening(port: Int): Boolean
+
+		/** Holds the app's process; null if that is not possible. Starts an app that does not run. */
+		fun hold(applicationId: String): Hold?
+	}
+
+	interface Hold : AutoCloseable {
+		/** Wakes the app if the phone froze it although it is held. False if its process is gone. Blocks while the app is paused. */
+		fun wake(): Boolean
+	}
+
+	private val uses = HashMap<String, Channel<Int>>()
+
+	/** Holds [apps] from now on, or for longer. Returns at once. */
+	fun use(apps: List<App>) {
+		synchronized(uses) {
+			for (app in apps) {
+				val ports =
+					uses.getOrPut(app.applicationId) {
+						Channel<Int>(Channel.CONFLATED).also { scope.launch { keep(app.applicationId, it) } }
+					}
+				ports.trySend(app.port)
+			}
+		}
+	}
+
+	private suspend fun keep(
+		applicationId: String,
+		ports: Channel<Int>,
+	) {
+		var held: Held? = null
+		try {
+			while (true) {
+				val port = withTimeoutOrNull(lease) { ports.receive() } ?: lastUse(applicationId, ports) ?: return
+				if (held != null && (held.gone || held.port != port)) {
+					held.close()
+					held = null
+				}
+				// A port that refuses belongs to a process that has ended, and a hold would start the app again.
+				if (held == null && system.isListening(port)) held = hold(applicationId)?.let { Held(it, port) }
+				held?.wake()
+			}
+		} finally {
+			held?.close()
+			synchronized(uses) { uses.remove(applicationId, ports) }
+		}
+	}
+
+	/** The use that came just as the lease ran out; without one the app is no longer in use. */
+	private fun lastUse(
+		applicationId: String,
+		ports: Channel<Int>,
+	): Int? =
+		synchronized(uses) {
+			ports.tryReceive().getOrNull().also { if (it == null) uses.remove(applicationId) }
+		}
+
+	private fun hold(applicationId: String): Hold? =
+		try {
+			system.hold(applicationId)
+		} catch (e: Exception) {
+			log.warn("Cannot hold {}; Android may freeze it in the background", applicationId, e)
+			null
+		}
+
+	private inner class Held(
+		private val hold: Hold,
+		val port: Int,
+	) {
+		@Volatile
+		var gone = false
+			private set
+		private var waking: Job? = null
+
+		// On its own: it does not return while a Java breakpoint has the app paused.
+		fun wake() {
+			if (waking?.isActive == true) return
+			waking =
+				scope.launch {
+					gone =
+						try {
+							!hold.wake()
+						} catch (e: Exception) {
+							log.warn("Waking the app failed", e)
+							true
+						}
+				}
+		}
+
+		fun close() {
+			runCatching { hold.close() }
+		}
+	}
+
+	private companion object {
+		private val log = LoggerFactory.getLogger(AppKeepAlive::class.java)
+	}
+}

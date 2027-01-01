@@ -1,9 +1,11 @@
 package org.appdevforall.codeonthego.debug
 
 import android.content.BroadcastReceiver
+import android.content.ContentProviderClient
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
@@ -165,6 +167,8 @@ internal class InstalledApp(
 	/** The target runtime's provider; the suffix must match its `TargetRuntimeInstaller`. */
 	private val authority = "$packageName.cotg-target-runtime"
 
+	val runtimeUri: Uri get() = Uri.parse("content://$authority")
+
 	// Any app can claim an authority that is free: one that is not this package's is no runtime of it.
 	override fun uid(): Int? =
 		context.packageManager
@@ -175,7 +179,11 @@ internal class InstalledApp(
 
 	override suspend fun end() = TargetRuntimeMessages.exitApp(context, packageName)
 
-	// Unstable: a stable reference would make Android kill CoGo when the app's process dies.
-	override fun hold(): AutoCloseable? =
-		context.contentResolver.acquireUnstableContentProviderClient(authority)?.let { client -> AutoCloseable { client.close() } }
+	override fun hold(): AutoCloseable? = client()?.let { client -> AutoCloseable { client.close() } }
+
+	/**
+	 * While CoGo has it, Android does not freeze the app's process. Starts an app that does not run.
+	 * Unstable: a stable reference would make Android kill CoGo when the app's process dies.
+	 */
+	fun client(): ContentProviderClient? = context.contentResolver.acquireUnstableContentProviderClient(authority)
 }

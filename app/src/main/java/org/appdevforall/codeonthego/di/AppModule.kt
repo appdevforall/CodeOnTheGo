@@ -8,6 +8,7 @@ import org.appdevforall.codeonthego.actions.FileActionManager
 import org.appdevforall.codeonthego.analytics.AnalyticsManager
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.commands.CommandRegistry
+import org.appdevforall.codeonthego.debug.AppKeepAlive
 import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.editor.language.outline.OutlineProvider
 import org.appdevforall.codeonthego.editor.language.outline.TreeSitterOutlineProvider
@@ -25,6 +26,7 @@ import org.appdevforall.codeonthego.shortcuts.KeymapFileParser
 import org.appdevforall.codeonthego.shortcuts.KeymapSourceImpl
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.appdevforall.codeonthego.shortcuts.registeredActions
+import org.appdevforall.codeonthego.sqlitedebugger.DebuggedAppProcesses
 import org.appdevforall.codeonthego.sqlitedebugger.DebuggerEndpointAnnounce
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodel.CloneRepositoryViewModel
@@ -95,10 +97,17 @@ val coreModule =
 			)
 		}
 
+		single { AppKeepAlive(get(named(APPLICATION_SCOPE)), DebuggedAppProcesses(androidContext())) }
+
 		// What DebuggerEndpointService reads. Plugins call it off the main thread, so blocking on Room is fine.
+		// A plugin that asks is about to use the apps, so they are kept awake for a while (ADFA-7225).
 		single<DebuggerEndpointSource> {
 			val repository = get<DebuggerEndpointRepository>()
-			DebuggerEndpointSource { location -> runBlocking { repository.reportedEndpoints(File(location)) } }
+			val keepAlive = get<AppKeepAlive>()
+			DebuggerEndpointSource { location ->
+				runBlocking { repository.reportedEndpoints(File(location)) }
+					.also { endpoints -> keepAlive.use(endpoints.map { AppKeepAlive.App(it.applicationId, it.port) }) }
+			}
 		}
 
 		single<RecentProjectRepository> {

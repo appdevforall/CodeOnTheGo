@@ -12,7 +12,7 @@ import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
 
 /**
- * The runtime's one component (ADFA-7162, ADFA-7720). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity. In a debuggable app it asks CoGo for the debugger's port ({@link PortQuestion}) and attaches when it gets one ({@link DebugStart}). It serves no data: CoGo only holds a client of it while a debugger is attached, so that Android does not freeze the paused app.
+ * The runtime's one component (ADFA-7162, ADFA-7720). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity. In a debuggable app it asks CoGo for the debugger's port ({@link PortQuestion}) and attaches when it gets one ({@link DebugStart}). It serves no data: CoGo only holds a client of it while a debugger is attached or the app's database debugger is in use, so that Android does not freeze the app.
  */
 public final class TargetRuntimeInstaller extends ContentProvider {
 
