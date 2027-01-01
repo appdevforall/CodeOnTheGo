@@ -180,6 +180,24 @@ class StatementBreakpointsTest {
 	}
 
 	private val expressions = FakeExpressionSql()
+
+	private class FakeJavaScript : JavaScript {
+		val calls = mutableListOf<Pair<List<Any?>, Map<String, Any?>>>()
+		var answer: () -> Boolean = { true }
+
+		override fun check(source: String): String? = null
+
+		override fun evaluate(
+			source: String,
+			args: List<Any?>,
+			values: Map<String, Any?>,
+		): Boolean {
+			calls += args to values
+			return answer()
+		}
+	}
+
+	private val javaScript = FakeJavaScript()
 	private val locks = FakeLocks()
 	private val transactionSql = FakeTransactionSql()
 	private val hook = FakeHook()
@@ -245,6 +263,7 @@ class StatementBreakpointsTest {
 			locks = locks,
 			transactionSql = transactionSql,
 			expressions = expressions,
+			javaScript = javaScript,
 		)
 	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
 	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
@@ -322,6 +341,52 @@ class StatementBreakpointsTest {
 	}
 
 	@Test
+	fun javaScriptGetsTheValuesAndTheColumns() {
+		parameterColumns = { listOf(ParameterColumn("bar", "ID"), ParameterColumn("bar", "price"), null, ParameterColumn("bar", "price")) }
+		expressions.answer = { it[0] == 1L }
+		breakpoints.add(expression = StatementExpression.parse("?1 = 1"), javaScript = JavaScriptCondition("values.price > 100"))
+		val app =
+			onAppThread {
+				hook.run(copy, 2, "99.5", true, "1")
+				hook.run(copy, 1, "100.5", true, "1")
+			}
+		val paused = awaitPaused().single()
+		// Both must be true, so the first statement does not get as far.
+		assertThat(javaScript.calls).containsExactly(listOf(1L, "100.5", 1L, "1") to mapOf("id" to 1L, "price" to 100.5))
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+
+		javaScript.calls.clear()
+		javaScript.answer = { false }
+		breakpoints.list().forEach { breakpoints.remove(it.id) }
+		breakpoints.add(javaScript = JavaScriptCondition("args[0] > 5"))
+		parameterColumns = { throw AssertionError("not needed") }
+		assertThat(onAppThread { hook.run(copy, 1L) }.finishes()).isTrue()
+		assertThat(javaScript.calls).containsExactly(listOf(1L) to emptyMap<String, Any?>())
+	}
+
+	@Test
+	fun aConditionThatDoesNotEndTurnsItsBreakpointOff() {
+		javaScript.answer = { throw ConditionTooSlowException(1000) }
+		val id = breakpoints.add(javaScript = JavaScriptCondition("(() => { for (;;); })()")).id
+		val app =
+			onAppThread {
+				hook.run(copy, 1L)
+				hook.run(copy, 2L)
+			}
+		assertThat(app.finishes()).isTrue()
+		assertThat(javaScript.calls).hasSize(1)
+		val off = breakpoints.list().single()
+		assertThat(off.active).isFalse()
+		assertThat(off.offReason).contains("did not end within 1000 ms")
+		// Checking a restored breakpoint's names does this.
+		breakpoints.setOffReason(id, null)
+		assertThat(breakpoints.list().single().active).isFalse()
+		breakpoints.setEnabled(id, true)
+		assertThat(breakpoints.list().single().active).isTrue()
+	}
+
+	@Test
 	fun aStatementWithoutTheValueOfAnExpressionDoesNotPause() {
 		parameterColumns = { listOf(ParameterColumn("bar", "id")) }
 		breakpoints.add(expression = StatementExpression.parse(":price IS NULL"))
@@ -346,6 +411,7 @@ class StatementBreakpointsTest {
 		expressions.answer = { throw DebugEngineException(1, "no such function: f") }
 		val id = breakpoints.add(expression = StatementExpression.parse("f(?1)")).id
 		val byColumn = breakpoints.add(expression = StatementExpression.parse(":price > 1")).id
+		val script = breakpoints.add(javaScript = JavaScriptCondition("values.price > 1")).id
 
 		val app = onAppThread { repeat(3) { hook.run(copy, 1L) } }
 
@@ -353,7 +419,8 @@ class StatementBreakpointsTest {
 		assertThat(breakpoints.expressionError(id)).isEqualTo("no such function: f")
 		// An older SQLite cannot name the columns.
 		assertThat(breakpoints.expressionError(byColumn)).contains("not known")
-		assertThat(logged).hasSize(2)
+		assertThat(breakpoints.expressionError(script)).contains("use args[0]")
+		assertThat(logged).hasSize(3)
 		breakpoints.setEnabled(id, true)
 		assertThat(breakpoints.expressionError(id)).isNull()
 		breakpoints.remove(byColumn)

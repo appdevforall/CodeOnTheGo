@@ -2,6 +2,7 @@ package org.appdevforall.sqlitedebugger
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
+import org.appdevforall.sqlitedebugger.engine.JavaScriptCondition
 import org.appdevforall.sqlitedebugger.engine.StatementExpression
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableVerb
@@ -41,6 +42,7 @@ class BreakpointFileTest {
 			b.rows,
 			b.atCommit,
 			b.expression?.text,
+			b.javaScript?.text,
 			b.expression?.sql,
 			b.expression?.values,
 			b.enabled,
@@ -67,6 +69,7 @@ class BreakpointFileTest {
 				Breakpoint(10, null, null, null, false, rows = 0L..0L),
 				Breakpoint(11, null, null, null, false, rows = 1_000..Long.MAX_VALUE),
 				Breakpoint(12, regex("a"), null, null, false, atCommit = true),
+				Breakpoint(14, null, null, null, false, javaScript = JavaScriptCondition("args[0] > \"\u00e9\" // x")),
 				Breakpoint(13, null, null, null, false, expression = StatementExpression.parse(":a > ?2 -- \"\u00e9\"")),
 			)
 		file.save(all)

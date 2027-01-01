@@ -19,3 +19,16 @@ target_link_libraries(sqlitedbg dl)
 target_link_options(sqlitedbg PRIVATE
 	-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/sqlitedbg.map
 	-Wl,-z,max-page-size=16384)
+
+# JavaScript conditions of breakpoints, in a library of their own, which only such a breakpoint loads
+add_library(sqlitedbgjs SHARED
+	sqlitedbg_js.c
+	${SQLITE_HEADERS}/quickjs.c)
+target_include_directories(sqlitedbgjs PRIVATE ${SQLITE_HEADERS})
+set_source_files_properties(${SQLITE_HEADERS}/quickjs.c PROPERTIES COMPILE_OPTIONS "-w")
+target_compile_options(sqlitedbgjs PRIVATE -Wall -Wextra -fvisibility=hidden)
+target_link_libraries(sqlitedbgjs m)
+# Not to bind to the QuickJS of an app's own libsqlitejs.so, or it to this one
+target_link_options(sqlitedbgjs PRIVATE
+	-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/sqlitedbg.map
+	-Wl,-z,max-page-size=16384)

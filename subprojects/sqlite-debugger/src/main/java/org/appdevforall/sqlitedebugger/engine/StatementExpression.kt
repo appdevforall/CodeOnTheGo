@@ -125,7 +125,7 @@ class StatementExpression private constructor(
 		}
 
 		/** [value] as requery's SQLiteConnection binds it. */
-		private fun asBound(value: Any?): Any? =
+		internal fun asBound(value: Any?): Any? =
 			when (value) {
 				null, is String, is ByteArray -> value
 				is Long, is Int, is Short, is Byte -> (value as Number).toLong()
@@ -138,7 +138,7 @@ class StatementExpression private constructor(
 		 * [value] as SQLite compares it with, or stores it in, a column declared as [type]. An app that uses query() or rawQuery() binds
 		 * every number as text, and without a column '9' is more than any number.
 		 */
-		private fun asStored(
+		internal fun asStored(
 			value: Any?,
 			type: String?,
 		): Any? {

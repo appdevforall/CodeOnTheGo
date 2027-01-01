@@ -7,6 +7,8 @@ import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.EarlyPragmas
 import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
+import org.appdevforall.sqlitedebugger.engine.JavaScript
+import org.appdevforall.sqlitedebugger.engine.JavaScriptCondition
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
@@ -38,6 +40,7 @@ class BreakpointTools(
 	private val arrayQuery: StatementArrayQuery,
 	private val arrayEditor: StatementArrayEditor,
 	private val expressionCheck: ExpressionCheck,
+	private val javaScript: JavaScript,
 	private val clock: () -> Long = System::currentTimeMillis,
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
@@ -77,8 +80,8 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
-					"table_verbs, expression, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the statement " +
-					"runs, or after it with any of the last four, or at its transaction's COMMIT with at_commit, until " +
+					"table_verbs, expression, javascript, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the " +
+					"statement runs, or after it with any of the last four, or at its transaction's COMMIT with at_commit, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -148,6 +151,19 @@ class BreakpointTools(
 										"random() % 10 = 0. It is evaluated before the statement runs, with the app's own values, " +
 										"also with slower_than_ms and the like. expression_error in list_breakpoints says if it " +
 										"failed for a statement, which then did not pause.",
+								),
+							).put(
+								"javascript",
+								prop(
+									"string",
+									"A JavaScript expression that must be true for the same values, for what is awkward in SQL: " +
+										"values.price > 100 && /^a/.test(args[1]). values.price is :price of expression, and args[0] is " +
+										"its ?1: args counts from 0. NULL is null, a blob a Uint8Array, and an integer over 2^53 a " +
+										"BigInt. If it asks for a value the statement does not have, the statement does not pause; " +
+										"'price' in values tells. Works in every app. It sees only these values: no SQL, files or " +
+										"network. What it puts in globalThis stays until the app restarts or a script is stopped. For " +
+										"several statements: (() => { ...; return x; })(). One that runs over a second is stopped and " +
+										"turns the breakpoint off; off_reason says so.",
 								),
 							).put(
 								"slower_than_ms",
@@ -230,8 +246,8 @@ class BreakpointTools(
 				"list_breakpoints",
 				"List SQL breakpoints",
 				"Lists the SQL breakpoints, on or off, and the statements paused now. off_reason says why the debugger turned a saved " +
-					"breakpoint off, as when its column is gone; enable_breakpoint turns it on. " +
-					"expression_error, if not null, is why a breakpoint's expression could not be " +
+					"breakpoint off, as when its column is gone, or one whose javascript did not end; enable_breakpoint turns it on. " +
+					"expression_error, if not null, is why a breakpoint's expression or javascript could not be " +
 					"evaluated for a statement, which then did not pause (the last such). " +
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
@@ -636,7 +652,7 @@ class BreakpointTools(
 
 	private fun setBreakpoint(args: JSONObject): JSONObject {
 		val condition = BreakpointJson.condition(args)
-		val warning = check(condition.table, condition.expression, condition.includeLibraryDatabases)
+		val warning = check(condition.table, condition.expression, condition.javaScript, condition.includeLibraryDatabases)
 		val breakpoint =
 			hooked {
 				breakpoints.add(
@@ -650,6 +666,7 @@ class BreakpointTools(
 					condition.rows,
 					condition.atCommit,
 					condition.expression,
+					condition.javaScript,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -659,7 +676,12 @@ class BreakpointTools(
 		val id = requiredId(args)
 		val enabled = args.isNull("enabled") || booleanArg(args, "enabled")
 		val breakpoint = breakpoints.list().find { it.id == id } ?: throw noBreakpoint(id)
-		val warning = if (enabled) check(breakpoint.table, breakpoint.expression, breakpoint.includeLibraryDatabases) else null
+		val warning =
+			if (enabled) {
+				check(breakpoint.table, breakpoint.expression, breakpoint.javaScript, breakpoint.includeLibraryDatabases)
+			} else {
+				null
+			}
 		return changed(hooked { breakpoints.setEnabled(id, enabled) } ?: throw noBreakpoint(id), warning)
 	}
 
@@ -667,8 +689,12 @@ class BreakpointTools(
 	private fun check(
 		table: TableCondition?,
 		expression: StatementExpression?,
+		condition: JavaScriptCondition?,
 		includeLibraryDatabases: Boolean,
 	): String? {
+		condition?.let { c ->
+			javaScript.check(c.text)?.let { throw McpToolError("javascript cannot be used: $it. It must be one expression.") }
+		}
 		val result = expression?.let(expressionCheck::check)
 		result?.error?.let { throw McpToolError(it) }
 		val warnings = mutableListOf(checkNames(table, includeLibraryDatabases), result?.warning)

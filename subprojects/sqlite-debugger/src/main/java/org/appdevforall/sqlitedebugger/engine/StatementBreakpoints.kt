@@ -175,6 +175,8 @@ data class Breakpoint(
 	val atCommit: Boolean = false,
 	/** Must be true for the values the app binds. */
 	val expression: StatementExpression? = null,
+	/** The same, in JavaScript. */
+	val javaScript: JavaScriptCondition? = null,
 ) {
 	val active get() = enabled && offReason == null
 
@@ -330,6 +332,7 @@ class StatementBreakpoints(
 	private val statementArray: (sql: String) -> StatementArray? = { RoomArrayReader.current(it) ?: ContentArrayReader.current() },
 	private val transactionSql: TransactionSql = NativeTransactionSql,
 	private val expressions: ExpressionSql = NativeExpressionSql,
+	private val javaScript: JavaScript = QuickJs,
 ) {
 	private class Pause(
 		var statement: PausedStatement,
@@ -436,7 +439,7 @@ class StatementBreakpoints(
 	/** The same for [AppLocks]. */
 	@Volatile private var locksFailed = false
 
-	/** By breakpoint: why its expression could not be evaluated for a statement, the last time that happened. */
+	/** By breakpoint: why its expression or JavaScript could not be evaluated for a statement, the last time that happened. */
 	private val expressionErrors = ConcurrentHashMap<Long, String>()
 
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
@@ -499,6 +502,7 @@ class StatementBreakpoints(
 		rows: LongRange? = null,
 		atCommit: Boolean = false,
 		expression: StatementExpression? = null,
+		javaScript: JavaScriptCondition? = null,
 	): Breakpoint =
 		synchronized(lock) {
 			val added =
@@ -514,6 +518,7 @@ class StatementBreakpoints(
 					rows = rows,
 					atCommit = atCommit,
 					expression = expression,
+					javaScript = javaScript,
 				)
 			replace(breakpoints + added)
 			nextBreakpointId++
@@ -548,7 +553,7 @@ class StatementBreakpoints(
 		}
 
 	/**
-	 * Why a breakpoint's [Breakpoint.expression] could not be evaluated for a statement, which then ran without a pause; null if that has not
+	 * Why a breakpoint's [Breakpoint.expression] or [Breakpoint.javaScript] could not be evaluated for a statement, which then ran without a pause; null if that has not
 	 * happened. Another connection can lack a function that the app registered on this one.
 	 */
 	fun expressionError(id: Long): String? = expressionErrors[id]
@@ -1396,7 +1401,9 @@ class StatementBreakpoints(
 					accepted.firstOrNull { it.verb != TableVerb.READ } ?: accepted.firstOrNull() ?: return null
 				}
 			// Last, as it costs the most.
-			if (breakpoint.expression != null && (facts == null || !isTrue(breakpoint.expression, breakpoint.id, facts))) return null
+			if (breakpoint.expression != null || breakpoint.javaScript != null) {
+				if (facts == null || !isTrue(breakpoint, facts)) return null
+			}
 			// Without a column condition it is only the first of several.
 			Match(breakpoint, if (table?.column == null) access?.copy(column = null) else access)
 		} catch (t: Throwable) {
@@ -1408,26 +1415,54 @@ class StatementBreakpoints(
 
 	/** For the values the app binds, not those the user changed. */
 	private fun isTrue(
-		expression: StatementExpression,
-		breakpointId: Long,
+		breakpoint: Breakpoint,
 		facts: Facts,
 	): Boolean {
+		val typeOf = { c: ParameterColumn -> c.table?.let { expressions.columnType(facts.sqlite3, it, c.column) } }
 		// The app's functions can run statements.
 		debuggerWorks.set(true)
 		return try {
-			if (expression.columns.isNotEmpty() && facts.args.isNotEmpty() && facts.columns.isEmpty()) {
-				throw IllegalStateException("the columns of this statement's values are not known; use ?1 and so on")
-			}
-			val values =
-				expression.bind(facts.args, facts::columns) { c -> c.table?.let { expressions.columnType(facts.sqlite3, it, c.column) } }
-			values != null && expressions.evaluate(facts.sqlite3, expression.sql, values)
+			(breakpoint.expression == null || isTrue(breakpoint.expression, facts, typeOf)) &&
+				(breakpoint.javaScript == null || isTrue(breakpoint.javaScript, facts, typeOf))
 		} catch (t: Throwable) {
-			val known = expressionErrors.put(breakpointId, t.message ?: t.toString())
-			if (known == null) log("breakpoint $breakpointId's expression failed on a statement, which it did not pause; logged once", t)
+			val message = t.message ?: t.toString()
+			val known = expressionErrors.put(breakpoint.id, message)
+			if (known == null) log("breakpoint ${breakpoint.id}'s condition failed on a statement, which it did not pause; logged once", t)
+			if (t is ConditionTooSlowException) {
+				// Or each statement of the app's would take as long. Not restored: checking its names must not turn it on.
+				change(breakpoint.id) { it.copy(offReason = "Its condition was stopped: $message.", restored = false) }
+			}
 			false
 		} finally {
 			debuggerWorks.set(false)
 		}
+	}
+
+	private fun isTrue(
+		expression: StatementExpression,
+		facts: Facts,
+		typeOf: (ParameterColumn) -> String?,
+	): Boolean {
+		if (expression.columns.isNotEmpty()) requireColumns(facts, "?1")
+		val values = expression.bind(facts.args, facts::columns, typeOf)
+		return values != null && expressions.evaluate(facts.sqlite3, expression.sql, values)
+	}
+
+	private fun isTrue(
+		condition: JavaScriptCondition,
+		facts: Facts,
+		typeOf: (ParameterColumn) -> String?,
+	): Boolean {
+		if (condition.usesColumns) requireColumns(facts, "args[0]")
+		val values = if (condition.usesColumns) condition.values(facts.args, facts.columns, typeOf) else emptyMap()
+		return javaScript.evaluate(condition.text, condition.args(facts.args), values)
+	}
+
+	private fun requireColumns(
+		facts: Facts,
+		instead: String,
+	) = check(facts.args.isEmpty() || facts.columns.isNotEmpty()) {
+		"the columns of this statement's values are not known; use $instead and so on"
 	}
 
 	private fun tablesOf(

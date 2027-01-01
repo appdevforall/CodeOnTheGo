@@ -1,6 +1,7 @@
 package org.appdevforall.sqlitedebugger.mcp
 
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
+import org.appdevforall.sqlitedebugger.engine.JavaScriptCondition
 import org.appdevforall.sqlitedebugger.engine.StatementExpression
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableVerb
@@ -35,6 +36,7 @@ internal object BreakpointJson {
 		val rows: LongRange?,
 		val atCommit: Boolean,
 		val expression: StatementExpression?,
+		val javaScript: JavaScriptCondition?,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -57,11 +59,13 @@ internal object BreakpointJson {
 			)
 		}
 		val expression = expressionArg(args)
-		val anyPattern = sql != null || tableName != null || column != null || verbs != null || expression != null
+		val javaScript = javaScriptArg(args)
+		val anyValue = expression != null || javaScript != null
+		val anyPattern = sql != null || tableName != null || column != null || verbs != null || anyValue
 		if (!anyPattern && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
 			throw McpToolError(
-				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, expression, slower_than_ms, only_if_failed, " +
-					"min_rows or max_rows; sql_pattern .* matches everything.",
+				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, expression, javascript, slower_than_ms, " +
+					"only_if_failed, min_rows or max_rows; sql_pattern .* matches everything.",
 			)
 		}
 		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
@@ -90,6 +94,7 @@ internal object BreakpointJson {
 			rows,
 			atCommit,
 			expression,
+			javaScript,
 		)
 	}
 
@@ -120,6 +125,7 @@ internal object BreakpointJson {
 				rows = c.rows,
 				atCommit = c.atCommit,
 				expression = c.expression,
+				javaScript = c.javaScript,
 			)
 		}
 	}
@@ -132,6 +138,7 @@ internal object BreakpointJson {
 			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("expression", b.expression?.text ?: JSONObject.NULL)
+			.put("javascript", b.javaScript?.text ?: JSONObject.NULL)
 			.put("slower_than_ms", b.slowerThanMs ?: JSONObject.NULL)
 			.put("only_if_failed", b.onlyIfFailed)
 			.put("min_rows", b.rows?.first ?: JSONObject.NULL)
@@ -163,6 +170,15 @@ internal object BreakpointJson {
 			StatementExpression.parse(stringArg(args, "expression"))
 		} catch (e: IllegalArgumentException) {
 			throw McpToolError("expression ${e.message}")
+		}
+	}
+
+	private fun javaScriptArg(args: JSONObject): JavaScriptCondition? {
+		if (args.isNull("javascript")) return null
+		return try {
+			JavaScriptCondition(stringArg(args, "javascript"))
+		} catch (e: IllegalArgumentException) {
+			throw McpToolError("javascript ${e.message}")
 		}
 	}
 

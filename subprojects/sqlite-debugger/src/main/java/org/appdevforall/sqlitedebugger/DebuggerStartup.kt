@@ -15,6 +15,7 @@ import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.QuickJs
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
 import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
@@ -117,6 +118,7 @@ class DebuggerStartup : ContentProvider() {
 				StatementArrayQuery(engine),
 				StatementArrayEditor(engine),
 				ExpressionCheck(engine),
+				QuickJs,
 				log = { Log.i(TAG, it) },
 			)
 		val token = McpHttp.newToken()

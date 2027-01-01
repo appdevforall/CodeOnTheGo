@@ -125,8 +125,23 @@ run_jni () {
 	LD_LIBRARY_PATH="$out/tree" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/tree" -cp "$out/classes" ParseTreeTest
 }
 
+# The JavaScript conditions of breakpoints (sqlitedbg_js.c), with the QuickJS of ../sqlite-js and no SQLite.
+run_js () {
+	local jdk js=$HERE/src/test/js out=$WORK/js
+	jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+	[ -f "$jdk/include/jni.h" ] || return 0
+	echo "# js"
+	mkdir -p "$out"
+	build gcc -O1 -w -fPIC -I"$LIBS" -c "$LIBS/quickjs.c" -o "$out/quickjs.o"
+	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -I"$LIBS" -I"$jdk/include" -I"$jdk/include/linux" \
+		"$CPP/sqlitedbg_js.c" "$out/quickjs.o" -Wl,--version-script="$CPP/sqlitedbg.map" -o "$out/libsqlitedbgjs.so" -lpthread -lm
+	build javac -d "$out" "$js/org/appdevforall/sqlitedebugger/engine/JavaScriptBridge.java" "$js/JavaScriptTest.java"
+	java -Djava.library.path="$out" -cp "$out" JavaScriptTest
+}
+
 if command -v javac >/dev/null && command -v java >/dev/null; then
 	run_jni
+	run_js
 else
 	echo "# jni: skipped, no JDK (javac and java) on PATH"
 fi

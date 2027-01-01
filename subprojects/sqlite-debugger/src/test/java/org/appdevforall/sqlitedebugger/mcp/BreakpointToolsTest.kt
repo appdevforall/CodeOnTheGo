@@ -9,11 +9,13 @@ import org.appdevforall.sqlitedebugger.engine.AppConnection
 import org.appdevforall.sqlitedebugger.engine.AppLocks
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.ConditionTooSlowException
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.ExpressionSql
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.JavaScript
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
@@ -143,6 +145,19 @@ class BreakpointToolsTest {
 
 			override fun interrupt(sqlite3: Long) = true
 		}
+	private var scriptError: String? = null
+
+	private val javaScript =
+		object : JavaScript {
+			override fun check(source: String) = scriptError
+
+			override fun evaluate(
+				source: String,
+				args: List<Any?>,
+				values: Map<String, Any?>,
+			): Boolean = throw ConditionTooSlowException(1000)
+		}
+
 	private val expressions =
 		object : ExpressionSql {
 			override fun evaluate(
@@ -164,7 +179,7 @@ class BreakpointToolsTest {
 			true
 		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks, statementArray = {
 			array
-		}, transactionSql = transactionSql, expressions = expressions)
+		}, transactionSql = transactionSql, expressions = expressions, javaScript = javaScript)
 	private var evaluate: (List<Any?>) -> Boolean = { true }
 	private var columns = emptyList<ParameterColumn?>()
 	private var array: StatementArray? = null
@@ -181,6 +196,7 @@ class BreakpointToolsTest {
 			StatementArrayQuery(engine),
 			StatementArrayEditor(engine),
 			ExpressionCheck(engine),
+			javaScript,
 			{
 				now
 			},
@@ -311,6 +327,20 @@ class BreakpointToolsTest {
 		code = 21
 		refusal = "no app connection has opened yet"
 		assertThat(call("set_breakpoint", "expression" to "?1 > 5").getString("warning")).contains("no app connection has opened yet")
+	}
+
+	@Test
+	fun javaScriptIsCheckedWhenItIsSetAndStoppedWhenItRunsOn() {
+		scriptError = "SyntaxError: x"
+		assertThat(error("set_breakpoint", "javascript" to "args[0] >")).contains("SyntaxError: x")
+		assertThat(error("set_breakpoint", "javascript" to " ")).isEqualTo("javascript is blank.")
+		assertThat(breakpoints.list()).isEmpty()
+		scriptError = null
+		assertThat(call("set_breakpoint", "javascript" to "args[0] > 5").getString("javascript")).isEqualTo("args[0] > 5")
+		pauseApp("INSERT INTO foo VALUES(?)", 2L).join(10_000)
+		val listed = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0)
+		assertThat(listed.getString("off_reason")).contains("did not end")
+		assertThat(paused().length()).isEqualTo(0)
 	}
 
 	@Test
