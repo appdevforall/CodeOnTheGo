@@ -17,6 +17,7 @@ import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.QuickJs
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
+import org.appdevforall.sqlitedebugger.engine.ScriptIo
 import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
@@ -94,6 +95,7 @@ class DebuggerStartup : ContentProvider() {
 			strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
 			conditionNotice = notices,
 			save = file::save,
+			scriptIo = ScriptIo { context.filesDir },
 		).apply { restore(file.load()) }
 	}
 

@@ -10,6 +10,8 @@ public class JavaScriptTest {
 	private static int failures;
 	private static final AtomicLong RUN = new AtomicLong();
 
+	private static volatile String logged;
+
 	public static void main(String[] a) throws Exception {
 		System.loadLibrary("sqlitedbgjs");
 		Object[] args = {5L, 99.5, "caf\u00e9 \ud83d\ude00\u0000x", null, new byte[]{1, (byte) 255}, Long.MAX_VALUE};
@@ -79,6 +81,35 @@ public class JavaScriptTest {
 		is(ended[1], "T");
 		met("args[0] == 5", args);
 
+		met("statement.sql === 'the sql' && statement.database === 'the database' && statement.thread === 'the thread' && statement.mainThread === true", args);
+		met("statement.tables[0].verb === 'UPDATE' && statement.tables[1].column === null && statement.tables.length === 2", args);
+		met("statement.transaction.open && !statement.transaction.writes", args);
+		met("stack()[0].class === 'a.B' && stack()[0].line === 7 && stack()[1].file === null && stack().length === 2", args);
+		// What goes to Java comes back the same.
+		for (String v : new String[]{"5", "2.5", "-0.25", "'caf\u00e9 \ud83d\ude00\\0x'", "null", "9007199254740993n", "true", "''"})
+			met("db.query('x', " + v + ")[0].v === " + v, args);
+		met("db.query('x', new Uint8Array([1, 255]))[0].v[1] === 255 && db.query('x', undefined)[0].v === null", args);
+		met("db.query('x')[1].n === 2 && db.query('x')[1].v === 2.5", args);
+		is(run("db.query('bad')", args, names, stored, 1000), "EError: no such table: caf\u00e9 \ud83d\ude00");
+		met("(() => { try { db.query('bad'); } catch (e) { return e instanceof Error && /no such/.test(e.message); } })()", args);
+		is(run("db.query('x', values.foo).length", args, names, stored, 1000), "0");
+		is(run("db.query('x', { toString() { throw new TypeError('mine'); } })", args, names, stored, 1000), "ETypeError: mine");
+		met("log('a', 5, 7n, [1, { b: null }], undefined)", args);
+		check("a 5 7 [1,{\"b\":null}] undefined".equals(logged), "logged " + logged);
+		met("http.post('u', { a: 1 }, { headers: { X: 'y' }, timeoutMs: 50 }).text === '[POST, u, {\"a\":1}, 50, X, y]'", args);
+		met("http.get('u').status === 200 && http.get('u').headers['content-type'] === 'text/plain' && http.get('u').text === '[GET, u, null, 0]'", args);
+		met("file.exists('f') === false && file.list('.').length === 2 && file.write('f', 'x') === 'x' && file.write('f', args[4]) === 'bytes 2'", args);
+		is(run("file.read('f')", args, names, stored, 1000), "EError: no function file.read");
+		is(run("(async () => false)()", args, names, stored, 1000), "EError: it gives a Promise");
+		check(run("db.query('big').length", args, names, stored, 5000).startsWith("E"), "a large result");
+		// The limit passes during the call, and the script cannot go on.
+		is(run("(() => { try { db.query('slow'); } catch (e) { } return true; })()", args, names, stored, 100), "T");
+		is(run("(() => { try { db.query('slow'); } finally { log('went on'); } })()", args, names, stored, 100), "T");
+		check(!"went on".equals(logged), "a stopped script went on");
+		// Kept from one statement to the next, it is for the one that runs.
+		met("globalThis.q = db.query", args);
+		met("q('x').length === 2", args);
+
 		// Threads with small stacks, one after the other and at once.
 		Thread[] threads = new Thread[8];
 		for (int i = 0; i < threads.length; i++) {
@@ -100,6 +131,14 @@ public class JavaScriptTest {
 			Thread small = new Thread(null, () -> {
 				String got = run("(function f(n) { return n ? f(n - 1) + 1 : 0 })(1e6)", args, names, stored, 1000);
 				check(got.startsWith("ERangeError") || got.equals("Ethis thread has too little stack left"), kb + " KB of stack: " + got);
+			}, "small", kb << 10);
+			small.start();
+			small.join();
+		}
+		for (int kb : new int[]{160, 200, 256, 320, 512}) {
+			Thread small = new Thread(null, () -> {
+				String got = run("(function f(n) { return db.query('x').length + (n ? f(n - 1) : 0) })(1e6)", args, names, stored, 1000);
+				check(got.startsWith("ERangeError") || got.equals("Ethis thread has too little stack left"), kb + " KB of stack for calls: " + got);
 			}, "small", kb << 10);
 			small.start();
 			small.join();
@@ -126,6 +165,45 @@ public class JavaScriptTest {
 		return new String(JavaScriptBridge.check(source.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
 	}
 
+	private static Object host(String name, Object[] a) throws Exception {
+		switch (name) {
+		case "statement":
+			switch ((String) a[0]) {
+			case "tables":
+				return new Object[]{new Object[]{"UPDATE", "items", "price"}, new Object[]{"READ", "items", null}};
+			case "transaction":
+				return new Object[]{true, false};
+			case "mainThread":
+				return true;
+			default:
+				return "the " + a[0];
+			}
+		case "stack":
+			return new Object[]{new Object[]{"a.B", "c", "B.java", 7L}, new Object[]{"a.D", "e", null, null}};
+		case "query":
+			if (a[0].equals("bad"))
+				throw new Exception("no such table: caf\u00e9 \ud83d\ude00");
+			if (a[0].equals("slow"))
+				Thread.sleep(300);
+			if (a[0].equals("big"))
+				return new Object[]{new Object[]{"n"}, new Object[20][1000000]};
+			return new Object[]{new Object[]{"n", "v"}, new Object[]{new Object[]{1L, a.length > 1 ? a[1] : null}, new Object[]{2L, 2.5}}};
+		case "log":
+			logged = (String) a[0];
+			return null;
+		case "http":
+			return new Object[]{200L, new Object[]{"content-type", "text/plain"}, Arrays.deepToString(a)};
+		case "file.exists":
+			return false;
+		case "file.list":
+			return new Object[]{"a", "b"};
+		case "file.write":
+			return a[1] instanceof byte[] ? "bytes " + ((byte[]) a[1]).length : a[1];
+		default:
+			throw new Exception("no function " + name);
+		}
+	}
+
 	/** An expected "E..." is only the beginning. */
 	private static void is(String got, String want) {
 		check(want.startsWith("E") ? got.startsWith(want) : got.equals(want), "got " + got + ", not " + want + Arrays.toString(new Throwable().getStackTrace()));
@@ -136,7 +214,7 @@ public class JavaScriptTest {
 	}
 
 	private static String run(String source, Object[] args, Object[] names, Object[] stored, int ms) {
-		return new String(JavaScriptBridge.evaluate(source.getBytes(StandardCharsets.UTF_8), args, names, stored, ms, RUN.incrementAndGet()), StandardCharsets.UTF_8);
+		return new String(JavaScriptBridge.evaluate(source.getBytes(StandardCharsets.UTF_8), args, names, stored, JavaScriptTest::host, ms, RUN.incrementAndGet()), StandardCharsets.UTF_8);
 	}
 
 	private static void unmet(String source, Object[] args) {

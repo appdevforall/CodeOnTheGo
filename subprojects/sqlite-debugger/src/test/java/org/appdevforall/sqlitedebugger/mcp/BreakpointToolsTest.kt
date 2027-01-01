@@ -16,6 +16,7 @@ import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.ExpressionSql
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.JavaScript
+import org.appdevforall.sqlitedebugger.engine.JavaScriptHost
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
@@ -155,6 +156,7 @@ class BreakpointToolsTest {
 				source: String,
 				args: List<Any?>,
 				values: Map<String, Any?>,
+				host: JavaScriptHost,
 				limitMs: Int,
 				run: Long,
 			): Boolean = throw ConditionTooSlowException(limitMs)
@@ -346,6 +348,7 @@ class BreakpointToolsTest {
 		pauseApp("INSERT INTO foo VALUES(?)", 2L).join(10_000)
 		val listed = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0)
 		assertThat(listed.getString("off_reason")).contains("did not end")
+		assertThat(listed.getJSONArray("script_log").length()).isEqualTo(0)
 		assertThat(paused().length()).isEqualTo(0)
 	}
 

@@ -341,6 +341,7 @@ class StatementBreakpoints(
 	private val transactionSql: TransactionSql = NativeTransactionSql,
 	private val expressions: ExpressionSql = NativeExpressionSql,
 	private val javaScript: JavaScript = QuickJs,
+	private val scriptIo: ScriptIo = ScriptIo { File("") },
 ) {
 	private class Pause(
 		var statement: PausedStatement,
@@ -408,6 +409,7 @@ class StatementBreakpoints(
 
 	/** What breakpoints can ask about a statement, each asked for at most once, and only if one gets as far as that condition. */
 	private inner class Facts(
+		val database: String,
 		val sql: String,
 		val args: List<Any?>,
 		val sqlite3: Long,
@@ -449,6 +451,9 @@ class StatementBreakpoints(
 
 	/** By breakpoint: why its expression or JavaScript could not be evaluated for a statement, the last time that happened. */
 	private val expressionErrors = ConcurrentHashMap<Long, String>()
+
+	/** By breakpoint: what its JavaScript logged last. */
+	private val scriptLogs = ConcurrentHashMap<Long, ArrayDeque<String>>()
 
 	private val conditionRuns = ConditionRuns(::turnOff, conditionNotice)
 
@@ -546,6 +551,7 @@ class StatementBreakpoints(
 		}
 		conditionRuns.stop(id)
 		expressionErrors.remove(id)
+		scriptLogs.remove(id)
 		save()
 		return true
 	}
@@ -572,6 +578,9 @@ class StatementBreakpoints(
 	 * happened. Another connection can lack a function that the app registered on this one.
 	 */
 	fun expressionError(id: Long): String? = expressionErrors[id]
+
+	/** What a breakpoint's JavaScript has written with `log`, at most the last [MAX_SCRIPT_LOG] lines. */
+	fun scriptLog(id: Long): List<String> = scriptLogs[id]?.let { synchronized(it) { it.toList() } }.orEmpty()
 
 	/** A breakpoint's condition that runs now, or null. */
 	fun runningCondition(id: Long): RunningCondition? = conditionRuns.running(id)
@@ -987,7 +996,7 @@ class StatementBreakpoints(
 		}
 		// One about the timeout itself must see the app's own.
 		guarded { locks.waitOutPauses(sqlite3, on = !sql.contains("busy_timeout", ignoreCase = true)) }
-		val facts = Facts(sql, args?.asList().orEmpty(), sqlite3)
+		val facts = Facts(database, sql, args?.asList().orEmpty(), sqlite3)
 		val now = breakpoints
 		val atCommit = matchAtCommit(now, database, facts)
 		val first = now.firstNotNullOfOrNull { if (it.stopsBefore) match(it, database, sql, facts) else null } ?: atCommit
@@ -1492,10 +1501,76 @@ class StatementBreakpoints(
 		if (condition.usesColumns) requireColumns(facts, "args[0]")
 		val values = if (condition.usesColumns) condition.values(facts.args, facts.columns, typeOf) else emptyMap()
 		val args = condition.args(facts.args)
-		// The limit is JavaScript's own, which does not count the wait for another thread's script.
-		return conditionRuns.run(breakpoint.id, 0, onMainThread(), { isActive(breakpoint.id) }, javaScript::stop) { run ->
-			javaScript.evaluate(condition.text, args, values, breakpoint.conditionLimitMs, run)
+		val limitMs = breakpoint.conditionLimitMs
+		val wanted = { isActive(breakpoint.id) }
+		val host = scriptHost(breakpoint, facts)
+		val interruptSql = expressions.interrupter(facts.sqlite3)
+		val interrupt = { run: Long ->
+			javaScript.stop(run)
+			interruptSql()
 		}
+		return javaScript.exclusively(limitMs, wanted) {
+			conditionRuns.run(breakpoint.id, limitMs, onMainThread(), wanted, interrupt) { run ->
+				javaScript.evaluate(condition.text, args, values, host, limitMs, run)
+			}
+		}
+	}
+
+	private fun scriptHost(
+		breakpoint: Breakpoint,
+		facts: Facts,
+	) = JavaScriptHost { name, args ->
+		when (name) {
+			"statement" -> statementFact(args[0] as String, facts)
+			"stack" -> callersOf(Throwable().stackTrace)
+			"query" -> queryForScript(facts.sqlite3, args)
+			"log" -> logForScript(breakpoint.id, args[0].toString())
+			else -> (scriptIo.function(name) ?: throw IllegalArgumentException("no function $name"))(args)
+		}
+	}
+
+	private fun statementFact(
+		name: String,
+		facts: Facts,
+	): Any? =
+		when (name) {
+			"sql" -> facts.sql
+			"database" -> facts.database
+			"thread" -> Thread.currentThread().name
+			"mainThread" -> onMainThread()
+			"tables" -> Array(facts.accesses.size) { i -> facts.accesses[i].let { arrayOf(it.verb.name, it.table, it.column) } }
+			else -> transactionOf(facts.sqlite3).let { arrayOf(it.open, it.writes) }
+		}
+
+	private fun queryForScript(
+		sqlite3: Long,
+		args: Array<Any?>,
+	): Any {
+		val sql = args.getOrNull(0) as? String ?: throw IllegalArgumentException("db.query needs a text of SQL")
+		// SQLite would not tell which of them an interrupt is for.
+		check(!isRunning(sqlite3)) { "another statement is running on this connection" }
+		val values = args.drop(1).map { if (it is Boolean) (if (it) 1L else 0L) else it }
+		// ConditionRuns ends it at the condition's own limit.
+		val deadline = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)
+		val rows = transactionSql.run(sqlite3, sql, values, null, 0, SCRIPT_LIMITS, deadline, false).rows
+		check(!rows.hasMore && rows.truncatedCells == 0) {
+			"db.query gives at most ${SCRIPT_LIMITS.maxRows} rows and ${SCRIPT_LIMITS.maxTotalBytes shr 20} MB: add a LIMIT"
+		}
+		return arrayOf(rows.columns.toTypedArray<Any?>(), Array(rows.rows.size) { rows.rows[it].toTypedArray() })
+	}
+
+	private fun logForScript(
+		id: Long,
+		text: String,
+	): Any? {
+		val line = text.take(MAX_SCRIPT_LINE)
+		val lines = scriptLogs.getOrPut(id) { ArrayDeque() }
+		synchronized(lines) {
+			if (lines.size == MAX_SCRIPT_LOG) lines.removeFirst()
+			lines.addLast(line)
+		}
+		log("breakpoint $id: $line", null)
+		return null
 	}
 
 	private fun requireColumns(
@@ -1589,6 +1664,13 @@ class StatementBreakpoints(
 
 		/** How many statements the record keeps. */
 		const val MAX_RECORDED = 100
+
+		/** How many lines of a breakpoint's [scriptLog] are kept, and how much of each. */
+		const val MAX_SCRIPT_LOG = 50
+		const val MAX_SCRIPT_LINE = 1000
+
+		/** For a script's db.query: less than its engine may hold. */
+		private val SCRIPT_LIMITS = QueryLimits(10_000, maxTextBytes = 4 shl 20, maxBlobBytes = 4 shl 20, maxTotalBytes = 8 shl 20)
 
 		/** The most bound values of a statement whose columns are looked up. */
 		const val MAX_NAMED_ARGS = 1000

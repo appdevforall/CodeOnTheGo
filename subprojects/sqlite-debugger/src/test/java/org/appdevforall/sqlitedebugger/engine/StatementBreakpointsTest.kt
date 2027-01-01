@@ -196,17 +196,22 @@ class StatementBreakpointsTest {
 			source: String,
 			args: List<Any?>,
 			values: Map<String, Any?>,
+			host: JavaScriptHost,
 			limitMs: Int,
 			run: Long,
 		): Boolean {
 			calls += args to values
 			limits += limitMs
-			return answer()
+			return script?.invoke(host) ?: answer()
 		}
 
 		val limits = mutableListOf<Int>()
+		var script: ((JavaScriptHost) -> Boolean)? = null
+		val stopped = CopyOnWriteArrayList<Long>()
 
-		override fun stop(run: Long) = Unit
+		override fun stop(run: Long) {
+			stopped += run
+		}
 	}
 
 	private val javaScript = FakeJavaScript()
@@ -376,6 +381,99 @@ class StatementBreakpointsTest {
 		assertThat(onAppThread { hook.run(copy, 1L) }.finishes()).isTrue()
 		assertThat(javaScript.calls).containsExactly(listOf(1L) to emptyMap<String, Any?>())
 		assertThat(javaScript.limits).containsExactly(1000, 70).inOrder()
+	}
+
+	@Test
+	fun aScriptSeesTheStatementAndCanQueryAndLog() {
+		val seen = mutableListOf<Any?>()
+		val id = breakpoints.add(javaScript = JavaScriptCondition("1")).id
+		javaScript.script = { host ->
+			fun ask(
+				name: String,
+				vararg args: Any?,
+			) = host.call(name, arrayOf(*args))
+			seen.add(ask("statement", "sql"))
+			seen.add(ask("statement", "database"))
+			seen.add(ask("statement", "thread"))
+			seen.add(ask("statement", "mainThread"))
+			seen.add((ask("statement", "tables") as Array<*>).map { (it as Array<*>).toList() })
+			seen.add((ask("statement", "transaction") as Array<*>).toList())
+			val (names, rows) = ask("query", "SELECT ?", true) as Array<*>
+			seen.add((names as Array<*>).toList() to (rows as Array<*>).map { (it as Array<*>).toList() })
+			repeat(60) { ask("log", "line $it") }
+			seen.add(assertThrows(IllegalArgumentException::class.java) { ask("foo") }.message)
+			false
+		}
+		assertThat(onAppThread { hook.run(update, 1L) }.finishes()).isTrue()
+		assertThat(breakpoints.expressionError(id)).isNull()
+		assertThat(seen)
+			.containsExactly(
+				update,
+				"/data/a.db",
+				"app",
+				false,
+				listOf(listOf("READ", "bar", null), listOf("READ", "bar", "id"), listOf("UPDATE", "bar", "Name")),
+				listOf(false, false),
+				listOf("a") to listOf(listOf(1L)),
+				"no function foo",
+			).inOrder()
+		assertThat(transactionSql.calls).containsExactly("app: SELECT ? [1] 0 false")
+		assertThat(breakpoints.scriptLog(id)).hasSize(50)
+		assertThat(breakpoints.scriptLog(id).last()).isEqualTo("line 59")
+		breakpoints.remove(id)
+		assertThat(breakpoints.scriptLog(id)).isEmpty()
+	}
+
+	@Test
+	fun aScriptThatWaitsForAQueryIsStopped() {
+		val id = breakpoints.add(javaScript = JavaScriptCondition("1"), conditionLimitMs = 100).id
+		transactionSql.block = { Thread.sleep(60_000) }
+		javaScript.script = { it.call("query", arrayOf("SELECT 1")) != null }
+		assertThat(onAppThread { hook.run(copy, 1L) }.finishes()).isTrue()
+		assertThat(javaScript.stopped).isNotEmpty()
+		assertThat(breakpoints.list().single { it.id == id }.offReason).contains("100 ms")
+	}
+
+	@Test
+	fun theCallersOfAStatementAreWithoutTheDebugger() {
+		fun frame(
+			name: String,
+			line: Int = 1,
+		) = StackTraceElement(name, "f", null, line)
+		val trace =
+			arrayOf(
+				frame("org.appdevforall.sqlitedebugger.engine.StatementBreakpoints"),
+				frame("io.requery.android.database.sqlite.SQLiteSession"),
+				frame("x.Dao", 5),
+				frame("io.requery.android.database.sqlite.SQLiteDatabase"),
+				frame("java.lang.Thread", -2),
+			)
+		assertThat(callersOf(trace).map { (it as Array<*>).toList() })
+			.containsExactly(
+				listOf("x.Dao", "f", null, 5L),
+				listOf("io.requery.android.database.sqlite.SQLiteDatabase", "f", null, 1L),
+				listOf("java.lang.Thread", "f", null, null),
+			).inOrder()
+	}
+
+	@Test
+	fun oneScriptRunsAtATimeAndNobodyWaitsForEver() {
+		val entered = CountDownLatch(1)
+		val leave = CountDownLatch(1)
+		val first =
+			onAppThread {
+				QuickJs.exclusively(0, { true }) {
+					entered.countDown()
+					leave.await()
+				}
+			}
+		entered.await()
+		val error = assertThrows(IllegalStateException::class.java) { QuickJs.exclusively(100, { true }) { throw AssertionError("ran") } }
+		assertThat(error).hasMessageThat().contains("still running after 100 ms")
+		assertThrows(ConditionStoppedException::class.java) { QuickJs.exclusively(0, { false }) { throw AssertionError("ran") } }
+		leave.countDown()
+		assertThat(first.finishes()).isTrue()
+		assertThat(QuickJs.exclusively(100, { true }) { 5 }).isEqualTo(5)
 	}
 
 	@Test

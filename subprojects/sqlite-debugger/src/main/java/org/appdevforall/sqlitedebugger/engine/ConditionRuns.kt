@@ -25,6 +25,8 @@ data class ConditionNotice(
 	val stuck: Boolean,
 	/** Where the app's code is, as `Names.normalize(Names.kt:42)`, if [stuck] and that is known. */
 	val at: String? = null,
+	/** It waits for the network, if [stuck]. */
+	val network: Boolean = false,
 )
 
 /** A condition that runs now. */
@@ -159,7 +161,8 @@ internal class ConditionRuns(
 			} else if (!run.told && now - run.stoppedNs >= TimeUnit.MILLISECONDS.toNanos(stuckAfterMs)) {
 				run.told = true
 				val limitMs = if (run.why == Why.LATE) run.limitMs else 0
-				notice(ConditionNotice(run.id, run.breakpointId, limitMs, run.thread.name, true, placeOf(run.thread.stackTrace)))
+				val trace = run.thread.stackTrace
+				notice(ConditionNotice(run.id, run.breakpointId, limitMs, run.thread.name, true, placeOf(trace), usesNetwork(trace)))
 			}
 			run.interrupt(run.id)
 			if (waits(run.thread)) {
@@ -185,6 +188,10 @@ internal class ConditionRuns(
 		private val LIBRARIES =
 			listOf("java.", "javax.", "jdk.", "sun.", "dalvik.", "libcore.", "android.", "androidx.", "com.android.", "kotlin.") +
 				listOf("kotlinx.", "io.requery.", DEBUGGER)
+
+		/** Whether the thread is in a network call, which only its own timeout ends. */
+		fun usesNetwork(trace: Array<StackTraceElement>) =
+			trace.take(20).any { it.className.startsWith("java.net.") || it.className.endsWith("SocketInputStream") }
 
 		/** The app's own code nearest the top of a [trace], above the debugger's that evaluates the condition; null if there is none. */
 		fun placeOf(trace: Array<StackTraceElement>): String? {

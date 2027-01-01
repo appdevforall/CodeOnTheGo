@@ -54,6 +54,14 @@ class ConditionNoticesTest {
 	}
 
 	@Test
+	fun `a wait for the network comes with advice`() {
+		notices(ConditionNotice(1, 5, 1000, "t", true, null, network = true))
+		assertThat(notices.take().single()).contains("a connect and a read timeout")
+		notices(ConditionNotice(2, 5, 1000, "t", true))
+		assertThat(notices.take().single()).doesNotContain("timeout")
+	}
+
+	@Test
 	fun `the window stays until the last thread goes on`() {
 		for (run in 1L..2L) notices(ConditionNotice(run, 5, 1000, "t", true))
 		notices(ConditionNotice(1, 5, 1000, "t", false))

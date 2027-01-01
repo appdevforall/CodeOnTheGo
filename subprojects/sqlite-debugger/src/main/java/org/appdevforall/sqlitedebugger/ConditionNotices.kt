@@ -68,7 +68,8 @@ internal class ConditionNotices(
 			if (n.stuck) {
 				"The condition of breakpoint ${n.breakpointId} does not end, and the debugger could not stop it. " +
 					"The app's thread ${n.threadName} waits for it${n.at?.let { ", at $it" }.orEmpty()}. " +
-					"The breakpoint is off now. If this does not end, restart the app."
+					"The breakpoint is off now. If this does not end, restart the app." +
+					if (n.network) " It waits for the network: give the app's network calls a connect and a read timeout." else ""
 			} else {
 				"The condition of breakpoint ${n.breakpointId} took longer than ${n.limitMs} ms. The statement ran without a pause, and " +
 					"the breakpoint is off. enable_breakpoint turns it on; condition_timeout_ms of set_breakpoint allows more time."

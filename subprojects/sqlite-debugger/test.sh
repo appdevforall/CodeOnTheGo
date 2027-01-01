@@ -138,7 +138,7 @@ run_js () {
 	build gcc -O1 -w -fPIC -I"$LIBS" -c "$out/quickjs_ours.c" -o "$out/quickjs.o"
 	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -I"$LIBS" -I"$jdk/include" -I"$jdk/include/linux" \
 		"$CPP/sqlitedbg_js.c" "$out/quickjs.o" -Wl,--version-script="$CPP/sqlitedbg.map" -o "$out/libsqlitedbgjs.so" -lpthread -lm
-	build javac -d "$out" "$js/org/appdevforall/sqlitedebugger/engine/JavaScriptBridge.java" "$js/JavaScriptTest.java"
+	build javac -d "$out" "$js"/org/appdevforall/sqlitedebugger/engine/*.java "$js/JavaScriptTest.java"
 	java -Djava.library.path="$out" -cp "$out" JavaScriptTest
 }
 

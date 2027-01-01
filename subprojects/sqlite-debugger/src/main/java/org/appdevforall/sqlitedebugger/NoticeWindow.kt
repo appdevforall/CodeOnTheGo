@@ -14,13 +14,13 @@ internal class NoticeWindow(
 	override fun show(notice: ConditionNotice) {
 		window.prepare()
 		val at = notice.at
-		window.show(
+		val text =
 			when {
 				!notice.stuck -> context.getString(R.string.sqlite_debugger_condition_stopped, notice.breakpointId, notice.limitMs)
 				at == null -> context.getString(R.string.sqlite_debugger_condition_stuck, notice.breakpointId)
 				else -> context.getString(R.string.sqlite_debugger_condition_stuck_at, notice.breakpointId, at)
-			},
-		)
+			}
+		window.show(if (notice.network) text + "\n\n" + context.getString(R.string.sqlite_debugger_condition_network) else text)
 	}
 
 	override fun hide() = window.hide()

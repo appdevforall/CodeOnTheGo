@@ -186,5 +186,7 @@ class ConditionRunsTest {
 		// Not what called the statement.
 		assertThat(ConditionRuns.placeOf(arrayOf(debugger, frame("x.Caller")))).isNull()
 		assertThat(ConditionRuns.placeOf(arrayOf(frame("x.Caller")))).isNull()
+		assertThat(ConditionRuns.usesNetwork(waits)).isFalse()
+		assertThat(ConditionRuns.usesNetwork(arrayOf(frame("libcore.io.Linux"), frame("java.net.SocketInputStream"), *waits))).isTrue()
 	}
 }

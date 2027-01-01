@@ -161,8 +161,16 @@ class BreakpointTools(
 										"values.price > 100 && /^a/.test(args[1]). values.price is :price of expression, and args[0] is " +
 										"its ?1: args counts from 0. NULL is null, a blob a Uint8Array, and an integer over 2^53 a " +
 										"BigInt. If it asks for a value the statement does not have, the statement does not pause; " +
-										"'price' in values tells. Works in every app. It sees only these values: no SQL, files or " +
-										"network. What it puts in globalThis stays until the app restarts or a script is stopped. For " +
+										"'price' in values tells. Also: statement.sql, .database, .thread, .mainThread, " +
+										".transaction {open, writes} and .tables [{verb, table, column}]. stack(): the calls that led " +
+										"to the statement, innermost first, [{class, method, file, line}]. db.query(sql, ...values): " +
+										"rows as objects, read-only, on the app's connection, so with unsaved changes and the app's " +
+										"SQL functions. log(...values): returns true; script_log in list_breakpoints has it. " +
+										"file.read, readBytes, write, append, exists and list take a path, from the app's files " +
+										"directory unless it begins with /. http.get(url, {headers, timeoutMs}) and " +
+										"http.post(url, body, {...}): {status, headers, text}; 10 s unless timeoutMs is given, and no " +
+										"longer than condition_timeout_ms, so raise that. Nothing is asynchronous. " +
+										"What it puts in globalThis stays until the app restarts or a script is stopped. For " +
 										"several statements: (() => { ...; return x; })(). condition_timeout_ms limits its time.",
 								),
 							).put(
@@ -171,7 +179,8 @@ class BreakpointTools(
 									"integer",
 									"How many milliseconds expression and javascript may each take for a statement, up to " +
 										"${BreakpointJson.MAX_CONDITION_LIMIT_MS}; 0: no limit, as for an app function that waits " +
-										"for the user. The app's thread waits meanwhile. One that takes longer is stopped, the statement " +
+										"for the user. The app's thread waits meanwhile, so an app function that uses the network " +
+										"should set a connect and a read timeout. One that takes longer is stopped, the statement " +
 										"runs without a pause, and the breakpoint is turned off: the app shows that, and " +
 										"off_reason has it. Turning the breakpoint off or removing it stops its condition too. Some " +
 										"functions cannot be stopped, such as one in C. Default ${Breakpoint.DEFAULT_CONDITION_LIMIT_MS}.",
@@ -262,6 +271,7 @@ class BreakpointTools(
 					"expression_error, if not null, is why a breakpoint's expression or javascript could not be " +
 					"evaluated for a statement, which then did not pause (the last such). condition_running, if not null, is a condition " +
 					"that runs now while the app waits for it: for how long (ms), on which thread, and at which line of the app's. " +
+					"script_log has the last lines that its javascript wrote with log(). " +
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
 					"the view, trigger or WITH name that uses it), " +
@@ -1119,6 +1129,7 @@ class BreakpointTools(
 		.put("warning", warning ?: JSONObject.NULL)
 		.put("expression_error", breakpoints.expressionError(b.id) ?: JSONObject.NULL)
 		.put("condition_running", breakpoints.runningCondition(b.id)?.let(::encode) ?: JSONObject.NULL)
+		.put("script_log", JSONArray(breakpoints.scriptLog(b.id)))
 
 	private fun encode(c: RunningCondition) =
 		JSONObject()
