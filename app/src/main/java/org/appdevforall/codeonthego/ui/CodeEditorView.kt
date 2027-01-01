@@ -52,6 +52,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.withContext
@@ -123,6 +125,8 @@ class CodeEditorView(
 		CoroutineScope(
 			Dispatchers.Default + CoroutineName("CodeEditorView"),
 		)
+
+	private var loading: Job? = null
 
 	/**
 	 * The [CoroutineContext][kotlin.coroutines.CoroutineContext] used to reading and writing the file
@@ -482,11 +486,20 @@ class CodeEditorView(
 			_binding?.editor?.isEditable = true
 		}
 
+	/**
+	 * Waits until the file has been read, or could not be. Work that is posted to the main thread after
+	 * that runs when the editor has its text, and after the selection that this view was made with.
+	 */
+	suspend fun awaitLoaded() {
+		loading?.join()
+	}
+
 	private fun readFileAndApplySelection(
 		file: File,
 		selection: Range,
 	) {
 		codeEditorScope.launch(Dispatchers.Main.immediate) {
+			loading = coroutineContext.job
 			updateReadWriteProgress(0)
 
 			if (file.isArchive) {

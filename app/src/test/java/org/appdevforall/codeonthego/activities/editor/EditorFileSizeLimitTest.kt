@@ -68,7 +68,9 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 /** ADFA-7479: a file over the size limit must not be loaded, however the editor gets to it. */
 @RunWith(RobolectricTestRunner::class)
@@ -479,9 +481,13 @@ class EditorFileSizeLimitTest {
 
 		val restore =
 			EditorHandlerActivity::class.java
-				.getDeclaredMethod("onReadOpenedFilesCache", OpenedFilesCache::class.java)
+				.getDeclaredMethod("onReadOpenedFilesCache", OpenedFilesCache::class.java, Continuation::class.java)
 				.apply { isAccessible = true }
-		waitForCoroutinesOf { restore.invoke(activity, cache) }
+		waitForCoroutinesOf {
+			activity.lifecycleScope.launch {
+				suspendCoroutineUninterceptedOrReturn<Unit> { restore.invoke(activity, cache, it) }
+			}
+		}
 
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(small)
 		assertThat(errors).hasSize(1)

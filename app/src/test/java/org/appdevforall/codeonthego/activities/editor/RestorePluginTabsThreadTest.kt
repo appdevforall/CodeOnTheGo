@@ -18,8 +18,10 @@
 package org.appdevforall.codeonthego.activities.editor
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -89,6 +91,33 @@ class RestorePluginTabsThreadTest {
 	@After
 	fun tearDown() {
 		Dispatchers.resetMain()
+	}
+
+	/** ADFA-7758: the stopped line opens after awaitTabRestore, and a plugin tab restored later would cover it. */
+	@Test
+	fun `waiting for the saved tabs includes the plugin tabs`() {
+		val activity = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()
+		val prefs = (activity.application as BaseApplication).prefManager
+		prefs.putString(EditorHandlerActivity.PREF_KEY_OPEN_PLUGIN_TABS, """["tabA"]""")
+		val mapField = EditorHandlerActivity::class.java.getDeclaredField("pluginTabIndices")
+		mapField.isAccessible = true
+		@Suppress("UNCHECKED_CAST")
+		(mapField.get(activity) as MutableMap<String, Int>)["tabA"] = 0
+
+		activity.restoreSavedTabs()
+		var restored: Boolean? = null
+		CoroutineScope(Dispatchers.Main).launch {
+			activity.awaitTabRestore()
+			// The restore clears the preference as its last step.
+			restored = prefs.getString(EditorHandlerActivity.PREF_KEY_OPEN_PLUGIN_TABS, null) == null
+		}
+
+		val deadline = System.currentTimeMillis() + 10_000
+		while (restored == null && System.currentTimeMillis() < deadline) {
+			testDispatcher.scheduler.advanceUntilIdle()
+			Thread.sleep(10)
+		}
+		assertThat(restored).isTrue()
 	}
 
 	/** Asserts the cached-tabs clearing write runs on a background thread, not the main thread. */

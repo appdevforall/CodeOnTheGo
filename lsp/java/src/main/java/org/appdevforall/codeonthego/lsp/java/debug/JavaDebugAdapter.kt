@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.debug.DebugClientConnectionResult
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -71,6 +72,12 @@ internal class JavaDebugAdapter :
 	@VisibleForTesting
 	internal val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
+
+	// Guards which client owns the VMs: a stop or disconnect that arrives while a recreated editor
+	// takes over goes to exactly one side of it. An attach may reach both: the new client shows the
+	// VM, and the old one still releases its start gate. Clients are not called back under this lock,
+	// except by takeOver.
+	private val ownerLock = Any()
 
 	private var listenerThread: JDWPListenerThread? = null
 	private var _listenerState: ListenerState? = null
@@ -150,7 +157,7 @@ internal class JavaDebugAdapter :
 		val open = _listenerState
 		if (open != null && isReady) {
 			logger.debug("Reusing the JDWP listener at port {} for a new client", open.port)
-			open.client = client
+			takeOver(open, client)
 			return DebugClientConnectionResult.Success
 		}
 
@@ -187,6 +194,28 @@ internal class JavaDebugAdapter :
 			).also { thread -> thread.start() }
 		return DebugClientConnectionResult.Success
 	}
+
+	/** Makes [client] the owner of the listener and of the VM already attached, if any (ADFA-7758). */
+	@VisibleForTesting
+	internal fun takeOver(
+		listener: ListenerState,
+		client: IDebugClient,
+	) = synchronized(ownerLock) {
+		// The same editor connecting again, after a rotation, already knows its VM.
+		if (listener.client === client) return@synchronized
+		listener.client = client
+		vms.forEach { vm -> client.onTakeOver(vm.client, vm.stop) }
+	}
+
+	/** Records that [vm] stopped at [stop], and returns the client to tell. */
+	private fun stopped(
+		vm: VmConnection,
+		stop: DebugStop,
+	): IDebugClient =
+		synchronized(ownerLock) {
+			vm.stop = stop
+			listenerState.client
+		}
 
 	/** [codes] are the start codes in [vm]. [accepted] is asked before [vm] is attached, not for one that is let go. */
 	@WorkerThread
@@ -268,8 +297,12 @@ internal class JavaDebugAdapter :
 			// to all available threads
 			threadState.initThreads()
 
-			this.vms.add(vmConnection)
-			this._listenerState!!.client.onAttach(client)
+			val owner =
+				synchronized(ownerLock) {
+					this.vms.add(vmConnection)
+					this._listenerState!!.client
+				}
+			owner.onAttach(client)
 			attached = true
 		} finally {
 			if (!attached) {
@@ -371,10 +404,14 @@ internal class JavaDebugAdapter :
 
 	override suspend fun suspendClient(client: RemoteClient) =
 		doSuspensionIfEnabled(client) { vm ->
+			// Set first, so a client taking over during the call never shows a paused app as running.
+			val stop = vm.stop
+			vm.stop = DebugStop.ByUser
 			try {
 				vm.vm.suspend()
 				true
 			} catch (e: Throwable) {
+				vm.stop = stop
 				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
 				false
 			}
@@ -382,12 +419,16 @@ internal class JavaDebugAdapter :
 
 	override suspend fun resumeClient(client: RemoteClient) =
 		doSuspensionIfEnabled(client) { vm ->
+			// Cleared first: a breakpoint hit as soon as the VM resumes sets it again.
+			val stop = vm.stop
+			vm.stop = null
 			try {
 				logger.debug("resuming client: {}", client.name)
 				vm.evalContext.cancelAllPending()
 				vm.vm.resume()
 				true
 			} catch (e: Throwable) {
+				vm.stop = stop
 				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
 				false
 			}
@@ -590,7 +631,14 @@ internal class JavaDebugAdapter :
 			// The stop and the step event both suspend every thread (SUSPEND_ALL). Resuming only
 			// this thread left the others one count up per step, so the user's Resume never freed
 			// them and the app hung (ADFA-7162 F13). Resume the VM, as jdb does.
-			vm.vm.resume()
+			val stop = vm.stop
+			vm.stop = null
+			try {
+				vm.vm.resume()
+			} catch (e: Throwable) {
+				vm.stop = stop
+				throw e
+			}
 			vm.threadState.invalidateAll()
 
 			return@withContext StepResponse(StepResult.Success)
@@ -690,12 +738,13 @@ internal class JavaDebugAdapter :
 			thread.suspendCount(),
 		)
 
-		listenerState.client.onBreakpointHit(
+		val stop = DebugStop.At(thread.uniqueID().toString(), location.asLspLocation())
+		stopped(vm, stop).onBreakpointHit(
 			event =
 				BreakpointHitEvent(
 					remoteClient = vm.client,
-					location = location.asLspLocation(),
-					threadId = thread.uniqueID().toString(),
+					location = stop.location,
+					threadId = stop.threadId,
 				),
 		)
 	}
@@ -710,12 +759,13 @@ internal class JavaDebugAdapter :
 			return false
 		}
 
-		listenerState.client.onStep(
+		val stop = DebugStop.At(thread.uniqueID().toString(), location.asLspLocation())
+		stopped(vm, stop).onStep(
 			event =
 				LspStepEvent(
 					remoteClient = vm.client,
-					location = location.asLspLocation(),
-					threadId = thread.uniqueID().toString(),
+					location = stop.location,
+					threadId = stop.threadId,
 				),
 		)
 
@@ -788,8 +838,7 @@ internal class JavaDebugAdapter :
 
 		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
 		// starts the next VM at once, and that one is refused while this one is still listed.
-		vms.remove(vm)
-		tellDisconnected(vm)
+		unlist(vm)
 
 		try {
 			vm.close()
@@ -817,17 +866,22 @@ internal class JavaDebugAdapter :
 				} catch (err: Throwable) {
 					logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 				} finally {
-					vms.remove(vm)
 					// No event follows a close, and the client still holds the app's process.
-					tellDisconnected(vm)
+					unlist(vm)
 				}
 			}
 		}
 	}
 
-	private fun tellDisconnected(vm: VmConnection) {
+	/** Takes [vm] off the list and tells its client, so that a [takeOver] comes before both or after both. */
+	private fun unlist(vm: VmConnection) {
+		val owner =
+			synchronized(ownerLock) {
+				vms.remove(vm)
+				_listenerState?.client
+			}
 		try {
-			_listenerState?.client?.onDisconnect(vm.client)
+			owner?.onDisconnect(vm.client)
 		} catch (err: Throwable) {
 			logger.error("Failed to notify client of VM disconnect", err)
 		}

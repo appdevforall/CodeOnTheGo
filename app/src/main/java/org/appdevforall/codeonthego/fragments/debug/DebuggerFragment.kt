@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -39,6 +40,7 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_OUTPUT_VARIABLE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_THREAD_SELECTOR
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadDescriptor
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadState
+import org.appdevforall.codeonthego.utils.getTextWithIcon
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.viewLifecycleScope
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
@@ -292,7 +294,7 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun getEmptyStateMessage(
 		newMessage: String? = null,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-	): String {
+	): CharSequence {
 		val message =
 			when (debuggerConnectionState) {
 				// not connected to a VM
@@ -340,10 +342,10 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 		return detachedMessage()
 	}
 
-	private fun detachedMessage(): String {
-		val message = getString(R.string.debugger_state_detached)
+	private fun detachedMessage(): CharSequence {
+		val message = requireContext().getTextWithIcon(R.string.debugger_state_detached, R.drawable.ic_db_startdebugger)
 		if (!isColorOs(Build.MANUFACTURER)) return message
-		return message + "\n\n" + getString(R.string.debug_app_coloros)
+		return TextUtils.concat(message, "\n\n", getString(R.string.debug_app_coloros))
 	}
 
 	fun showToolTipDialog(

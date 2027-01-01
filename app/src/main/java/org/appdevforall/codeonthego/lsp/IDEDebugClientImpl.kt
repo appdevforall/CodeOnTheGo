@@ -19,6 +19,7 @@ import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -41,6 +42,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -58,7 +60,7 @@ class IDEDebugClientImpl(
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 
-	/** The launch of the app that attached here. An app that hangs can go long after the next one was launched. */
+	/** The launch of the app debugged here. An app that hangs can go long after the next one was launched. */
 	@Volatile
 	private var session: DebugSession? = null
 	val breakpoints = BreakpointHandler()
@@ -84,6 +86,21 @@ class IDEDebugClientImpl(
 			logger.debug("move to connection state: {}", value)
 			viewModel.setConnectionState(value)
 		}
+
+	private val newStop = AtomicBoolean(false)
+
+	/**
+	 * True once for each breakpoint hit or step. A recreated editor sees the same stop again but gets
+	 * false, so it is not brought to the front: that second resume lands while the project opens and
+	 * can leave the editor showing a build that never ends (ADFA-7758).
+	 */
+	fun consumeNewStop() = newStop.getAndSet(false)
+
+	// Before the state: the editor reads this when the state changes. A step that ends on a breakpoint
+	// brings two events for one stop; marking the second would outlast the editor's one read.
+	private fun markNewStop() {
+		if (connectionState != DebuggerConnectionState.AWAITING_BREAKPOINT) newStop.set(true)
+	}
 
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
@@ -252,9 +269,19 @@ class IDEDebugClientImpl(
 		}
 	}
 
+	// Its VM kept the breakpoints of the client before this one.
+	@Volatile
+	private var takenOver: RemoteClient? = null
+
 	init {
 		register()
+		var areStored = true
 		breakpoints.begin { breakpoints ->
+			// The first call brings the stored breakpoints. Setting them replaces each one, and a running
+			// app could pass a breakpoint meanwhile.
+			val skip = areStored && takenOver != null && clientOrNull == takenOver
+			areStored = false
+			if (skip) return@begin
 
 			// if we're already connected to a client, update the client as well
 			clientOrNull?.also { client ->
@@ -297,6 +324,7 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
+		markNewStop()
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -304,6 +332,7 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
+		markNewStop()
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -337,12 +366,49 @@ class IDEDebugClientImpl(
 
 		session = DebugLauncher.current
 		clients += client
+		restoreDebugeePackage()
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
 		// The app waits at the target runtime's start gate until this releases it.
 		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
+	}
+
+	override fun onTakeOver(
+		client: RemoteClient,
+		stop: DebugStop?,
+	) = synchronized(attachLock) {
+		logger.debug("onTakeOver: client={}, stop={}", client, stop)
+
+		// Before the client: the stored breakpoints may load now, and the VM has them already.
+		takenOver = client
+		session = DebugLauncher.current
+		clients += client
+		restoreDebugeePackage()
+		when (stop) {
+			null -> {
+				connectionState = DebuggerConnectionState.ATTACHED
+				launchUpdateThreadInfo(client)
+			}
+
+			DebugStop.ByUser -> {
+				connectionState = DebuggerConnectionState.SUSPENDED
+				launchUpdateThreadInfo(client)
+			}
+
+			is DebugStop.At -> {
+				connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
+				launchUpdateThreadInfo(client, stop.threadId) { openLocation(stop.location) }
+			}
+		}
+	}
+
+	// The view model of a recreated editor starts without the package that Restart launches.
+	private fun restoreDebugeePackage() {
+		if (viewModel.debugeePackage.isEmpty()) {
+			DebugLauncher.currentPackage?.let { viewModel.debugeePackage = it }
+		}
 	}
 
 	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }
@@ -452,6 +518,8 @@ class IDEDebugClientImpl(
 		breakpoints.highlightLocation(file, position.line)
 
 		withContext(Dispatchers.Main.immediate) {
+			// A recreated editor reopens its saved tabs, and would select one of them over this file.
+			activity.awaitTabRestore()
 			activity.openFileAndSelect(
 				file = targetFile,
 				selection =

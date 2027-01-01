@@ -10,6 +10,7 @@ import org.appdevforall.codeonthego.actions.requireContext
 import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.appdevforall.codeonthego.utils.getTextWithIcon
 
 /**
  * @author Akash Yadav
@@ -28,9 +29,9 @@ class RestartVmAction(
 		if (client == null) {
 			// Android can destroy the editor, which owns the client, while the overlay stays up.
 			withContext(Dispatchers.Main) {
-				val appContext = context.applicationContext
-				val message = appContext.getString(R.string.debug_err_editor_closed, appContext.getString(R.string.app_name))
-				Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+				val appName = context.getString(R.string.app_name)
+				val message = context.getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger, appName)
+				Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 			}
 			return
 		}

@@ -23,6 +23,7 @@ import org.appdevforall.codeonthego.app.IDEActivity
 import org.appdevforall.codeonthego.databinding.ActivityDebugAppBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.utils.displayTooltipOnLongPress
+import org.appdevforall.codeonthego.utils.getTextWithIcon
 import org.slf4j.LoggerFactory
 
 /**
@@ -125,7 +126,7 @@ class DebugAppActivity : IDEActivity() {
 		// screen would close with it. DebugLauncher shows none on a finishing screen.
 		finish()
 		if (!DebugAppCard.answer(request, debug) && debug) {
-			val message = getString(R.string.debug_err_editor_closed, getString(R.string.app_name))
+			val message = getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger, getString(R.string.app_name))
 			Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
 		}
 	}

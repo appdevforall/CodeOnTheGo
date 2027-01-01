@@ -839,7 +839,7 @@
 	<string name="debug_err_did_not_stop">The app did not stop. Close it and try again.</string>
 	<string name="debug_err_not_connected">The app did not connect to the debugger. If it crashes as it starts, see App Logs.</string>
 	<string name="debug_try_again">Try again</string>
-	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug.</string>
+	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug&#160;^1.</string>
 	<string name="debug_err_release_variant">Debug needs a debuggable build variant, and \"%1$s\" is a release variant. Open Build Variants in the sidebar and select a debug variant.</string>
 	<string name="debug_stranger">Something on this phone connected to the debugger from port %2$d and then stopped answering. %1$s closed that connection, and debugging goes on as usual.\n\nAndroid does not say which app it was. If you see this often, look at the apps you installed lately.</string>
 	<string name="debug_err_launch_running">A debug launch is already running.</string>
@@ -1110,7 +1110,7 @@
 
 	<!-- Connected to <VM-name> (<VM-version>) -->
 	<string name="debugger_state_connected">Connected to %1$s (%2$s)</string>
-	<string name="debugger_state_detached">Tap the debugger button to build, install and debug your app. The earliest line a breakpoint can stop at is the first line of your app\'s Application.onCreate.</string>
+	<string name="debugger_state_detached">Tap the debugger button&#160;^1 to build, install and debug your app. The earliest line a breakpoint can stop at is the first line of your app\'s Application.onCreate.</string>
 
 	<string name="debugger_value_unavailable">&lt;unavailable&gt;</string>
 	<string name="debugger_value_error">&lt;error&gt;</string>
