@@ -19,7 +19,7 @@ internal class DebuggedAppProcesses(
 	// A frozen app may not accept the connection in time, but only a port that nobody has refuses it.
 	override fun isListening(port: Int): Boolean =
 		try {
-			Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MS) }
+			Socket().use { it.connect(InetSocketAddress(DEBUGGER_ADDRESS, port), CONNECT_TIMEOUT_MS) }
 			true
 		} catch (e: SocketTimeoutException) {
 			true
@@ -53,5 +53,9 @@ internal class DebuggedAppProcesses(
 
 	private companion object {
 		const val CONNECT_TIMEOUT_MS = 1_000
+
+		// The only address the database debugger listens on. InetAddress.getLoopbackAddress() is ::1 on Android,
+		// and nobody listens there. A unit test can't show that: on a computer it is 127.0.0.1.
+		val DEBUGGER_ADDRESS: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 	}
 }
