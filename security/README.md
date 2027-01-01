@@ -86,9 +86,16 @@ The exit gesture is the only way out, and the game shows none, since that would 
 the switch does not turn on where the touchscreen can't report the gesture: `canReportThreeFingers`
 wants the platform's five-point feature, the only one above two points, or three fingers seen at once on
 any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
-Even a touchscreen that reports it may not deliver it: some phones keep three-finger gestures for themselves (seen
-on an OPPO CPH2471, ColorOS, whose system takes every three-finger touch from the app). No API tells, so Instant Hide
-turns on only once the user has made both gestures in the rehearsal (Practice, below).
+Some phones have three-finger gestures of their own, such as a screenshot swipe or split screen, and take the touch
+away from the app as the third finger lands (seen on an OPPO CPH2471, ColorOS). The app gets a cancel and never sees
+the fingers lift, so the detector counts that cancel as the tap: hide, exit and the rehearsal work with the phone's
+gestures on. It counts only while all three fingers are still down within 8 dp of where they landed, so a phone that takes
+the touch only once a finger has moved farther than that does not hide by its own swipe (an itel A667L takes the touch
+10 dp into the swipe). The price is that on a phone that takes the touch at once (the OPPO, and a OnePlus 6T with its
+three-finger screenshot on), the phone's own three-finger gesture, made over the IDE, hides too, and made twice in a row
+over the game, exits. A palm that the phone rejects while three parts of it rest on the screen hides as well.
+A phone could also keep the third finger from the app altogether. No API tells, so Instant Hide turns on only once the
+user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
 reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
 arming gets no such question; Settings always says to turn it off before using the taps or the circle
@@ -360,6 +367,31 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   hides or wipes. The feature turns on only when the rehearsal is finished (`Rehearsal`, in `:app`), so nothing
   that turning it on does (telemetry, clones, the offer to delete outside projects) happens before. A user who
   leaves the rehearsal finds the switch off, and Settings says why; one whose app is killed there finds it off.
+  The second half of the Instant Hide rehearsal, the way back, is practiced on a picture of the game
+  (`puzzle_game.webp`, one for light and one for dark). Once Instant Hide is on, `StealthIconActivity` shows the icon
+  and the name to look for, of this phone's stealth alias: while hidden, only the user's memory has the way back.
+  That page is `InstantHide.GesturesExempt` too: a user may try the taps there, and a hide would lose unsaved changes.
+  As on the Security page, nothing hides or wipes until the user leaves the page.
+  After a change to the game's screen, take the two pictures again. The home screens of an OPPO CPH2471, a moto g 5G
+  (2024) and a Samsung SM-G781U put the stealth icon where the real one was, and the real one back there after the exit.
+- **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger
+  lands, each of them hides too. A row on the Security page says what is known about this phone, in this order: what
+  the last rehearsed or checked three-finger tap showed (did it end in a cancel?), whether a maker's own setting says
+  the gesture is on, and whether the maker is known for such gestures. The row, or the button in it, opens
+  `PhoneGesturesActivity`: what the problem is, a test with the real detector, and the steps for this maker. Each of
+  its pages asks for one thing, and each place in the phone's settings (`PhoneGestures.Fix`) is a page of its own,
+  since the settings cover the app and the user must remember the steps. Back from there the app reads the maker's
+  switches again and says whether the step is done; it stores no progress, and asks where it cannot read them. The
+  test at the end has the last word. "I cannot find the switch" leads to a search of the settings, and from there
+  to the next step. After a rehearsal in which the phone took the tap, the page with the icon leads here.
+  Tested phones that take the touch: OPPO CPH2471 (ColorOS 12.1, on by default there) and OnePlus 6T (OxygenOS 11, off
+  as found). An itel A667L waits for the swipe, so it has no problem. The other makers' steps come from help
+  pages and are marked as not tried. The pictures were taken on the two tested phones, without the
+  drawing above OPPO's switches so that the switches fit on the screen. Below them the page shows how to come back
+  (`BackButton`): a drawing of the bottom bar with Back marked, on the side where the maker has the button, or of the
+  swipe on a phone without such a bar. The side is a guess from the brand, since no API tells it;
+  add a maker with its places in `PhoneGestures.Maker`. Each of OPPO's three settings was seen to follow its
+  switch on the CPH2471, where the split screen gesture alone also takes the touch.
 
 ## Launcher shortcuts (ADFA-7375)
 
@@ -377,7 +409,9 @@ takes two hooks, `onConceal` and `onReveal`; `IDEApplication` points them at `Ap
   seen on a phone. A concealed pin carries a mark in its extras, so a refused relabel is retried on
   the next cold start while hidden. It also drops a project switch the editor holds, which
   would otherwise open as the hide closes the editor.
-- **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). While it is true the publisher
+- **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). A hidden flag that can't be
+  read counts as hidden while Instant Hide or Instant Wipe is on, or when that can't be read either; a
+  wiped check that fails counts as wiped. While it is true the publisher
   never observes the recent-projects table and never opens its database; `ShortcutActivity` shows the
   disguise; `MainActivity` and the editor ignore a `ShortcutRequest`.
 - **Reveal** runs when the exit gesture ends a hide, after the default alias is restored: the menu is
@@ -455,7 +489,7 @@ folder leaves the folder it was writing, which a new clone into it refuses as no
 Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
 app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
 that would name the wipe. Settings says so below the switches, under a heading that names both
-features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
+features (`SecurityWarnings`, which numbers its rows), and to uninstall them (`BuiltAppsNotice`); it also says that the app
 stays, as the game. The projects folder, `/sdcard/CodeOnTheGoProjects`, keeps its name in
 shared storage, where any Files app shows it; Settings says so too (`ProjectsFolderNotice`). Instant Hide's own summary says that open files close unsaved; a wipe deletes
 them anyway. Each switch shows all the lines of its summary at any font size: the standard row stops at
@@ -491,8 +525,8 @@ A wipe circle on a floating window has only to start on its content: Android sen
 stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it
 moves the window instead.
 
-A phone setting for three-finger gestures turned on after Instant Hide can still take the exit gesture from the
-game. Turning that setting off again gives the gesture back.
+A phone setting for three-finger gestures turned on after Instant Hide could still take the exit gesture from the
+game, if that phone keeps the third finger from the app altogether. Turning that setting off again gives the gesture back.
 
 The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
 Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and
@@ -509,6 +543,10 @@ and to close it first with Back, or turn the phone face down to hide (`DialogsWa
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
+| `PhoneGestures.kt` | What is known about this phone's own three-finger gestures: makers, settings, last tap (unit-tested). |
+| `BackButton.kt` | Whether this phone has a Back button and on which side, for the picture on those pages (unit-tested). |
+| `PhoneGesturesActivity.kt` | The pages that test this phone for them and show how to turn them off (unit-tested). |
+| `StealthIconActivity.kt` | Shows the icon to look for while hidden, once Instant Hide is turned on (unit-tested). |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
 | `SecurityController.kt` | One activity's three-finger tap, wipe circle and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
@@ -547,6 +585,9 @@ are also Views under this exception: they do custom `Canvas` finger-trail render
 `MotionEvent`s to the **same** `GestureDetectorHelper` detectors as the real triggers, so the rehearsal
 exercises the production recognition exactly. Rebuilding them on Compose's higher-level gesture APIs
 would fork that recognition; it is a possible future change, not a goal here.
+
+`PhoneGesturesActivity` and `StealthIconActivity` are Views for the same reasons: the first feeds raw `MotionEvent`s to
+the same detector, the second is one page of text with a button, and nothing else in this module needs Compose.
 
 ## REVIEW.md exception (`android.util.Log`, not SLF4J)
 

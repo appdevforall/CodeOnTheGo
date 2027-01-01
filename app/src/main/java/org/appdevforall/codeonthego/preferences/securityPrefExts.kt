@@ -18,16 +18,22 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ShortcutManager
-import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.BulletSpan
+import android.widget.Button
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.core.text.bold
+import androidx.core.text.buildSpannedString
+import androidx.core.text.color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -39,6 +45,9 @@ import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.GestureDetectorHelper
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.PhoneGestures
+import org.appdevforall.codeonthego.security.PhoneGesturesActivity
+import org.appdevforall.codeonthego.security.StealthIconActivity
 import org.appdevforall.codeonthego.security.WipePracticeActivity
 import org.appdevforall.codeonthego.security.WiperLink
 import kotlinx.parcelize.Parcelize
@@ -47,6 +56,7 @@ import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.viewmodel.RunningClones
+import org.appdevforall.codeonthego.R as AppR
 
 @Parcelize
 class SecurityPreferencesScreen(
@@ -95,13 +105,24 @@ class SecurityWarnings(
 ) : IPreferenceGroup() {
 	init {
 		if (children.isEmpty()) {
-			addPreference(DialogsWarning())
-			addPreference(ScreenReaderWarning())
-			addPreference(StoppedAppNotice())
-			addPreference(BuiltAppsNotice())
-			addPreference(ProjectsFolderNotice())
+			addPreference(PhoneGesturesNotice(1))
+			addPreference(DialogsWarning(2))
+			addPreference(ScreenReaderWarning(3))
+			addPreference(StoppedAppNotice(4))
+			addPreference(BuiltAppsNotice(5))
+			addPreference(ProjectsFolderNotice(6))
 		}
 	}
+}
+
+/** A warning below the heading. Its number shows that each one stands alone. */
+abstract class NumberedWarning : SimplePreference() {
+	abstract val number: Int
+
+	override fun onCreateView(context: Context): Preference =
+		super.onCreateView(context).also { row ->
+			row.title = context.getString(R.string.idepref_security_warning_numbered, number, row.title)
+		}
 }
 
 /**
@@ -110,11 +131,81 @@ class SecurityWarnings(
  */
 @Parcelize
 class DialogsWarning(
+	override val number: Int,
 	override val key: String = "idepref_security_dialogs",
 	override val title: Int = R.string.idepref_security_dialogs_title,
 	override val summary: Int? = R.string.idepref_security_dialogs_summary,
-) : SimplePreference() {
+) : NumberedWarning() {
 	override fun onCreatePreference(context: Context): Preference = redNotice(context)
+}
+
+/**
+ * Says what this phone's own three-finger gestures do to Instant Hide, as far as the app knows about this phone,
+ * and opens the pages that test the phone and show how to turn them off: a tap on the row or its button does.
+ * Red unless the last test found no problem.
+ */
+@Parcelize
+class PhoneGesturesNotice(
+	override val number: Int,
+	override val key: String = "idepref_security_phoneGestures",
+	override val title: Int = R.string.phone_gestures_title,
+) : NumberedWarning() {
+	override fun onCreatePreference(context: Context): Preference = PhoneGesturesRow(context).apply { update() }
+
+	override fun onPreferenceClick(preference: Preference): Boolean {
+		preference.context.startActivity(Intent(preference.context, PhoneGesturesActivity::class.java))
+		return true
+	}
+}
+
+private class PhoneGesturesRow(
+	context: Context,
+) : Preference(context) {
+	private var status = PhoneGestures.Status.UNKNOWN
+
+	init {
+		layoutResource = AppR.layout.preference_phone_gestures
+	}
+
+	// Told again each time Settings comes back: the rehearsal or the check may have found out more.
+	private val onResume = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) update() }
+
+	override fun onAttached() {
+		super.onAttached()
+		activityOf(context)?.lifecycle?.addObserver(onResume)
+	}
+
+	override fun onDetached() {
+		activityOf(context)?.lifecycle?.removeObserver(onResume)
+		super.onDetached()
+	}
+
+	fun update() {
+		status = PhoneGestures.status(context)
+		summary =
+			when (status) {
+				PhoneGestures.Status.TAKES -> context.getString(R.string.phone_gestures_row_takes)
+				PhoneGestures.Status.MAY_TAKE ->
+					context.getString(R.string.phone_gestures_row_may, PhoneGestures.Maker.ofThisPhone()?.label.orEmpty())
+				PhoneGestures.Status.LEAVES -> context.getString(R.string.phone_gestures_row_leaves)
+				PhoneGestures.Status.UNKNOWN -> context.getString(R.string.phone_gestures_row_unknown)
+			}
+	}
+
+	override fun onBindViewHolder(holder: PreferenceViewHolder) {
+		super.onBindViewHolder(holder)
+		if (status != PhoneGestures.Status.LEAVES) showRed(holder)
+		(holder.findViewById(AppR.id.open_phone_gestures) as? Button)?.apply {
+			setText(
+				when (status) {
+					PhoneGestures.Status.TAKES -> R.string.phone_gestures_row_open_steps
+					PhoneGestures.Status.MAY_TAKE, PhoneGestures.Status.UNKNOWN -> R.string.phone_gestures_row_open_test
+					PhoneGestures.Status.LEAVES -> R.string.phone_gestures_row_open_again
+				},
+			)
+			setOnClickListener { holder.itemView.performClick() }
+		}
+	}
 }
 
 /** A row of bold red text, so it is not read past; not a button. */
@@ -122,14 +213,21 @@ private fun redNotice(context: Context): Preference =
 	object : Preference(context) {
 		override fun onBindViewHolder(holder: PreferenceViewHolder) {
 			super.onBindViewHolder(holder)
-			for (id in listOf(android.R.id.title, android.R.id.summary)) {
-				val text = holder.findViewById(id) as? TextView ?: continue
-				text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
-				text.setTypeface(text.typeface, Typeface.BOLD)
-				text.maxLines = Int.MAX_VALUE
-			}
+			showRed(holder)
 		}
 	}.apply { isSelectable = false }
+
+/** Styles the text and not its view: the list uses the view again, also for a row that is red no longer. */
+private fun showRed(holder: PreferenceViewHolder) {
+	for (id in listOf(android.R.id.title, android.R.id.summary)) {
+		val view = holder.findViewById(id) as? TextView ?: continue
+		view.maxLines = Int.MAX_VALUE
+		view.text =
+			buildSpannedString {
+				color(ContextCompat.getColor(view.context, R.color.security_warning)) { bold { append(view.text) } }
+			}
+	}
+}
 
 /** A row of text that shows all of [summary] with its styles, for the reason [SecuritySwitch] does, and is not a button. */
 private fun wholeSummaryNotice(
@@ -166,10 +264,11 @@ private fun styledText(
 /** Says that a screen reader can take the taps and the circle: one turned on after arming gets no warning of its own. */
 @Parcelize
 class ScreenReaderWarning(
+	override val number: Int,
 	override val key: String = "idepref_security_screenReader",
 	override val title: Int = R.string.idepref_security_screenReader_title,
 	override val summary: Int? = R.string.idepref_security_screenReader_summary,
-) : SimplePreference() {
+) : NumberedWarning() {
 	override fun onCreatePreference(context: Context): Preference =
 		wholeSummaryNotice(context, R.string.idepref_security_screenReader_summary)
 }
@@ -177,10 +276,11 @@ class ScreenReaderWarning(
 /** Says that the screen-off trigger needs the app running, which Android decides once the user has left it. */
 @Parcelize
 class StoppedAppNotice(
+	override val number: Int,
 	override val key: String = "idepref_security_stoppedApp",
 	override val title: Int = R.string.idepref_security_stoppedApp_title,
 	override val summary: Int? = R.string.idepref_security_stoppedApp_summary,
-) : SimplePreference() {
+) : NumberedWarning() {
 	override fun onCreatePreference(context: Context): Preference =
 		wholeSummaryNotice(context, R.string.idepref_security_stoppedApp_summary)
 }
@@ -192,10 +292,11 @@ class StoppedAppNotice(
  */
 @Parcelize
 class BuiltAppsNotice(
+	override val number: Int,
 	override val key: String = "idepref_security_builtApps",
 	override val title: Int = R.string.idepref_security_builtApps_title,
 	override val summary: Int? = R.string.idepref_security_builtApps_summary,
-) : SimplePreference() {
+) : NumberedWarning() {
 	override fun onCreatePreference(context: Context): Preference =
 		wholeSummaryNotice(context, R.string.idepref_security_builtApps_summary)
 }
@@ -238,10 +339,11 @@ private const val BULLET = "- "
 /** Says the projects folder keeps its name in shared storage, where any Files app shows it while hidden. */
 @Parcelize
 class ProjectsFolderNotice(
+	override val number: Int,
 	override val key: String = "idepref_security_projectsFolder",
 	override val title: Int = R.string.idepref_security_projectsFolder_title,
 	override val summary: Int? = R.string.idepref_security_projectsFolder_summary,
-) : SimplePreference() {
+) : NumberedWarning() {
 	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
 }
 
@@ -294,6 +396,7 @@ class InstantHide(
 				if (finished) {
 					setArmed(context, true)
 					pref.isChecked = true
+					context.startActivity(Intent(context, StealthIconActivity::class.java))
 				} else {
 					// Another Settings window can have turned it on meanwhile.
 					pref.isChecked = SecurityPreferences.instantHideEnabled

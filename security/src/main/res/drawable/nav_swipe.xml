@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A phone, and the swipe from its left edge that goes back. -->
+<vector
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="120dp"
+	android:height="88dp"
+	android:viewportWidth="120"
+	android:viewportHeight="88">
+	<path
+		android:fillColor="?attr/colorSurfaceVariant"
+		android:pathData="M42,4 h36 a6,6 0 0,1 6,6 v68 a6,6 0 0,1 -6,6 h-36 a6,6 0 0,1 -6,-6 v-68 a6,6 0 0,1 6,-6 Z"
+		android:strokeWidth="2"
+		android:strokeColor="?attr/colorOnSurfaceVariant" />
+	<path
+		android:pathData="M36,44 h28 M55,35 l10,9 l-10,9"
+		android:strokeWidth="5"
+		android:strokeColor="?attr/colorPrimary"
+		android:strokeLineCap="round"
+		android:strokeLineJoin="round" />
+</vector>

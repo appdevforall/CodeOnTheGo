@@ -339,13 +339,13 @@ object InstantHide {
 
 	/**
 	 * Whether the IDE must not show itself: the disguise is engaged, or the install is neutralized
-	 * (ADFA-6510). Code outside the activities, such as the launcher shortcuts, checks this.
+	 * (ADFA-6510). Code outside the activities, such as the launcher shortcuts, checks this. It is
+	 * [isHidden], so a read that fails counts as concealed in the same way and never throws.
 	 *
 	 * When the hidden flag is clear, a call can block: it waits for the check of a wiped install
-	 * ([Neutralization]), which it starts if needed, and rethrows the error of a check that failed.
-	 * After a wipe in this process it returns true at once.
+	 * ([Neutralization]), which it starts if needed. After a wipe in this process it returns true at once.
 	 */
-	fun isConcealed(context: Context): Boolean = state.hidden || state.neutralized(context)
+	fun isConcealed(context: Context): Boolean = isHidden(context)
 
 	/**
 	 * Runs the [register]ed `onConceal`. A failure is swallowed: it must never stop a hide or a wipe. [quiet]

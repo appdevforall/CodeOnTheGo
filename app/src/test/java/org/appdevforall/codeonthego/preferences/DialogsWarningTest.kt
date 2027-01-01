@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.widget.TextView
@@ -27,9 +30,9 @@ class DialogsWarningTest {
 
 	@Test
 	fun `the warning says to close a menu first, and is not a button`() {
-		val row = DialogsWarning().onCreateView(context)
+		val row = DialogsWarning(2).onCreateView(context)
 
-		assertThat(row.title.toString()).isEqualTo(context.getString(R.string.idepref_security_dialogs_title))
+		assertThat(row.title.toString()).isEqualTo("2. " + context.getString(R.string.idepref_security_dialogs_title))
 		assertThat(row.summary.toString()).isEqualTo(context.getString(R.string.idepref_security_dialogs_summary))
 		assertThat(row.isSelectable).isFalse()
 	}
@@ -52,14 +55,21 @@ class DialogsWarningTest {
 		val title = view.findViewById<TextView>(android.R.id.title)
 		val summary = view.findViewById<TextView>(android.R.id.summary)
 		val red = ContextCompat.getColor(context, R.color.security_warning)
-		check(summary.currentTextColor != red && summary.typeface?.isBold != true) { "the standard row is already red and bold" }
 
-		DialogsWarning().onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+		DialogsWarning(2).onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
 
 		for (text in listOf(title, summary)) {
-			assertThat(text.currentTextColor).isEqualTo(red)
-			assertThat(text.typeface.style and Typeface.BOLD).isEqualTo(Typeface.BOLD)
+			assertThat(text.isBoldIn(red)).isTrue()
 		}
 		assertThat(summary.maxLines).isEqualTo(Int.MAX_VALUE)
 	}
+}
+
+/** Whether all of the text is bold and has [color], from its spans. */
+internal fun TextView.isBoldIn(color: Int): Boolean {
+	val all = text as? Spanned ?: return false
+	return listOf(
+		all.getSpans(0, all.length, ForegroundColorSpan::class.java).filter { it.foregroundColor == color },
+		all.getSpans(0, all.length, StyleSpan::class.java).filter { it.style == Typeface.BOLD },
+	).all { spans -> spans.any { all.getSpanStart(it) == 0 && all.getSpanEnd(it) == all.length } }
 }

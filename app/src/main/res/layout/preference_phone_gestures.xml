@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The standard settings row, with a button below its text: the text alone does not look like something to tap. -->
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:background="?android:attr/selectableItemBackground"
+	android:orientation="vertical"
+	android:paddingStart="?android:attr/listPreferredItemPaddingStart"
+	android:paddingTop="16dp"
+	android:paddingEnd="?android:attr/listPreferredItemPaddingEnd"
+	android:paddingBottom="16dp">
+
+	<TextView
+		android:id="@android:id/title"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:textAppearance="?android:attr/textAppearanceListItem" />
+
+	<TextView
+		android:id="@android:id/summary"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:textAlignment="viewStart"
+		android:textAppearance="?android:attr/textAppearanceListItemSecondary"
+		android:textColor="?android:attr/textColorSecondary" />
+
+	<com.google.android.material.button.MaterialButton
+		android:id="@+id/open_phone_gestures"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="8dp" />
+</LinearLayout>

@@ -504,6 +504,24 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a three-finger touch the phone takes away hides and does not click`() {
+		state.armed = true
+		val activity = twoButtons()
+		val at = activity.inside(activity.leftButton, 50f)
+		val window = activity.window.callback
+
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(at)))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 8, listOf(at, at), actionIndex = 1))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 12, listOf(at, at, at), actionIndex = 2))
+		assertThat(state.hidden).isFalse()
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_CANCEL, 0, 16, listOf(at, at, at)))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(activity.clicks).isEqualTo(0)
+	}
+
+	@Test
 	fun `a two-finger gesture reaches an armed screen in full`() {
 		state.armed = true
 		val activity = twoButtons()
@@ -558,6 +576,17 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `the page that tells the way back does not hide when the user tries the taps there`() {
+		state.armed = true
+		val page = Robolectric.buildActivity(StealthIconActivity::class.java).setup().windowFocusChanged(true)
+
+		threeFingerTap(page.get().window.callback)
+
+		assertThat(hides).isEqualTo(0)
+		assertThat(page.get().isFinishing).isFalse()
+	}
+
+	@Test
 	fun `three fingers seen on a screen prove a touchscreen that declares no multi-touch`() {
 		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
 		val window = focusedActivity().get().window.callback
@@ -608,6 +637,33 @@ class InstantHideTest {
 		assertThat(InstantHide.isConcealed(context)).isTrue()
 		state.wiped = false
 		state.hidden = true
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+	}
+
+	@Test
+	fun `a concealed check whose reads fail counts as concealed`() {
+		// Armed, with a hidden flag that can't be read: the launcher shortcuts stay hidden.
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+
+		// A wiped-install check that fails counts as wiped, whatever the arm flags read.
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden = false
+
+				override fun neutralized(context: Context): Boolean = error("no package service")
+			}
 		assertThat(InstantHide.isConcealed(context)).isTrue()
 	}
 

@@ -42,6 +42,12 @@ object SecurityPreferences {
 	const val INSTANT_WIPE = "idepref_security_instantWipe"
 	const val IS_HIDDEN_STATE = "idepref_security_isHiddenStateActive"
 	const val INSTANT_WIPE_OFFER_PENDING = "idepref_security_instantWipeOfferPending"
+	const val THREE_FINGER_TAP = "idepref_security_threeFingerTap"
+
+	/** The values of [threeFingerTap]. */
+	const val TAP_NOT_SEEN = 0
+	const val TAP_TAKEN = 1
+	const val TAP_LEFT = 2
 
 	/**
 	 * Whether the settings can be read: false before the first unlock after a boot. The security
@@ -125,4 +131,12 @@ object SecurityPreferences {
 	var instantWipeOfferPending: Boolean
 		get() = read(INSTANT_WIPE_OFFER_PENDING)
 		set(value) = write(INSTANT_WIPE_OFFER_PENDING, value)
+
+	/** Whether this phone took the last rehearsed or checked three-finger tap away for a gesture of its own. */
+	var threeFingerTap: Int
+		get() = prefs?.getInt(THREE_FINGER_TAP, TAP_NOT_SEEN) ?: TAP_NOT_SEEN
+		set(value) {
+			reread()
+			prefs?.edit()?.putInt(THREE_FINGER_TAP, value)?.apply()
+		}
 }

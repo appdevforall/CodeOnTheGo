@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.security
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.PointF
+import android.os.Build
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import kotlin.math.abs
@@ -45,6 +46,10 @@ object GestureDetectorHelper {
 	const val REQUIRED_POINTER_COUNT = 3
 	const val MAX_TAP_DURATION_MS = 600L
 	const val MAX_TAP_DRIFT_DP = 50f
+
+	// A tap that the phone takes away: Android's own touch slop. An itel A667L waits for its three-finger
+	// screenshot swipe and takes the touch 10 dp into it, which is no tap.
+	const val MAX_TAKEN_TAP_DRIFT_DP = 8f
 
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
@@ -179,8 +184,15 @@ object GestureDetectorHelper {
 		context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
 
 	/**
-	 * Fires [onDetected] with the tap's up-event time when a single three-finger tap completes
-	 * within [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
+	 * Fires [onDetected] with the time a single three-finger tap ended, when it completes within
+	 * [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
+	 *
+	 * A phone with three-finger gestures of its own, such as a screenshot swipe, can take the touch away as
+	 * the third finger lands: the app gets a cancel and never sees the fingers lift. So a cancel ends a tap
+	 * too, while all three fingers are still down within [MAX_TAKEN_TAP_DRIFT_DP] of where they landed. The
+	 * app can't tell such a tap from the start of the phone's gesture, so that counts too, and so does a palm
+	 * that the phone rejects while three parts of it rest there. A cancel after a finger has moved farther
+	 * does not count, nor one with fewer fingers.
 	 */
 	class ThreeFingerTapDetector(
 		private val context: Context,
@@ -190,33 +202,31 @@ object GestureDetectorHelper {
 		private val initialPositions = mutableMapOf<Int, PointF>()
 		private var driftExceeded = false
 
-		// Read on use: an activity that handles a display size change itself keeps this detector across it.
-		private val maxDriftPx: Float get() = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
+		// One touch is one tap, whatever a phone that rewrites the events sends after the one that counted.
+		private var counted = false
+
+		/** Whether the last tap ended in a cancel: this phone takes the touch away for a gesture of its own. */
+		var taken = false
+			private set
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
 				MotionEvent.ACTION_DOWN -> {
 					maxPointerCount = 1
 					driftExceeded = false
+					counted = false
 					initialPositions.clear()
-					initialPositions[event.getPointerId(0)] = PointF(event.getX(0), event.getY(0))
+					initialPositions[event.getPointerId(0)] = screenPoint(event, 0)
 				}
 
 				MotionEvent.ACTION_POINTER_DOWN -> {
 					maxPointerCount = maxOf(maxPointerCount, event.pointerCount)
 					val idx = event.actionIndex
-					initialPositions[event.getPointerId(idx)] = PointF(event.getX(idx), event.getY(idx))
+					initialPositions[event.getPointerId(idx)] = screenPoint(event, idx)
 				}
 
 				MotionEvent.ACTION_MOVE -> {
-					for (i in 0 until event.pointerCount) {
-						val init = initialPositions[event.getPointerId(i)] ?: continue
-						val dx = event.getX(i) - init.x
-						val dy = event.getY(i) - init.y
-						if (sqrt(dx * dx + dy * dy) > maxDriftPx) {
-							driftExceeded = true
-						}
-					}
+					if (hasDrifted(event, MAX_TAP_DRIFT_DP)) driftExceeded = true
 				}
 
 				MotionEvent.ACTION_POINTER_UP -> {
@@ -224,26 +234,60 @@ object GestureDetectorHelper {
 				}
 
 				MotionEvent.ACTION_UP -> {
-					val duration = event.eventTime - event.downTime
-					if (maxPointerCount >= REQUIRED_POINTER_COUNT &&
-						duration <= MAX_TAP_DURATION_MS &&
-						!driftExceeded
-					) {
-						onDetected(event.eventTime)
-						return true
-					}
+					if (maxPointerCount >= REQUIRED_POINTER_COUNT) return end(event)
 				}
 
+				// Its own count and positions: Android drops the moves that waited behind a cancel, and a phone
+				// can turn the third finger's landing itself into the cancel.
 				MotionEvent.ACTION_CANCEL -> {
-					initialPositions.clear()
+					if (event.pointerCount >= REQUIRED_POINTER_COUNT && !hasDrifted(event, MAX_TAKEN_TAP_DRIFT_DP)) {
+						return end(event)
+					}
 				}
 			}
 			return false
 		}
+
+		private fun end(event: MotionEvent): Boolean {
+			if (counted || driftExceeded || event.eventTime - event.downTime > MAX_TAP_DURATION_MS) return false
+			counted = true
+			taken = event.actionMasked == MotionEvent.ACTION_CANCEL
+			onDetected(event.eventTime)
+			return true
+		}
+
+		/** Whether a finger in [event] is more than [limitDp] from where it landed. */
+		private fun hasDrifted(
+			event: MotionEvent,
+			limitDp: Float,
+		): Boolean {
+			// Read on use: an activity that handles a display size change itself keeps this detector across it.
+			val limitPx = limitDp * context.resources.displayMetrics.density
+			return (0 until event.pointerCount).any { i ->
+				val landed = initialPositions[event.getPointerId(i)] ?: return@any false
+				val now = screenPoint(event, i)
+				hypot(now.x - landed.x, now.y - landed.y) > limitPx
+			}
+		}
+
+		/**
+		 * Where a finger is on the screen, not in the view: up to Android 15, ViewGroup shifts every event into
+		 * the child's coordinates but a cancel. The rehearsal's view is below a title bar. Android 9 tells the
+		 * first finger's place only. Its distance from the view's holds for the others while the window is not
+		 * scaled, as a phone's own small floating window is.
+		 */
+		private fun screenPoint(
+			event: MotionEvent,
+			index: Int,
+		) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			PointF(event.getRawX(index), event.getRawY(index))
+		} else {
+			PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
+		}
 	}
 
 	/**
-	 * Fires [onDetected] on two consecutive three-finger taps whose up-events are separated by a
+	 * Fires [onDetected] on two consecutive three-finger taps whose ends are separated by a
 	 * deliberate gap in [[MIN_DOUBLE_TAP_GAP_MS], [MAX_DOUBLE_TAP_GAP_MS]]. A tap outside that window
 	 * becomes the new first tap rather than being discarded, so a mistimed attempt can be retried.
 	 */
