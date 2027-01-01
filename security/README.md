@@ -385,7 +385,9 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   Tested phones that take the touch: OPPO CPH2471 (ColorOS 12.1, on by default there) and OnePlus 6T (OxygenOS 11, off
   as found). An itel A667L waits for the swipe, so it has no problem. The other makers' steps come from help
   pages and are marked as not tried. The pictures were taken on the two tested phones, without the
-  drawing above OPPO's switches so that the switches fit on the screen;
+  drawing above OPPO's switches so that the switches fit on the screen. Below them the page shows how to come back
+  (`BackButton`): a drawing of the bottom bar with Back marked, on the side where the maker has the button, or of the
+  swipe on a phone without such a bar. The side is a guess from the brand, since no API tells it;
   add a maker with its places in `PhoneGestures.Maker`. Each of OPPO's three settings was seen to follow its
   switch on the CPH2471, where the split screen gesture alone also takes the touch.
 
@@ -540,6 +542,7 @@ and to close it first with Back, or turn the phone face down to hide (`DialogsWa
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `PhoneGestures.kt` | What is known about this phone's own three-finger gestures: makers, settings, last tap (unit-tested). |
+| `BackButton.kt` | Whether this phone has a Back button and on which side, for the picture on those pages (unit-tested). |
 | `PhoneGesturesActivity.kt` | The pages that test this phone for them and show how to turn them off (unit-tested). |
 | `StealthIconActivity.kt` | Shows the icon to look for while hidden, once Instant Hide is turned on (unit-tested). |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |

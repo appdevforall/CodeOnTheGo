@@ -60,9 +60,72 @@
 				android:scaleType="fitStart" />
 
 			<TextView
-				android:id="@+id/picture_text"
+				android:id="@+id/way_back"
 				style="@style/PhoneGesturesText"
-				android:text="@string/phone_gestures_picture" />
+				android:layout_marginTop="16dp"
+				android:lineSpacingMultiplier="1.15" />
+
+			<!-- The phone's bottom bar, with Back first. PhoneGesturesActivity turns it around for a phone that has Back
+				on the right. A screen reader says Back itself, so it skips this. -->
+			<LinearLayout
+				android:id="@+id/back_button"
+				android:layout_width="280dp"
+				android:layout_height="wrap_content"
+				android:layout_gravity="center_horizontal"
+				android:layout_marginTop="8dp"
+				android:importantForAccessibility="noHideDescendants"
+				android:orientation="vertical">
+
+				<TextView
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:background="@drawable/nav_callout"
+					android:paddingHorizontal="16dp"
+					android:paddingVertical="4dp"
+					android:text="@string/phone_gestures_this_is_back"
+					android:textAppearance="?attr/textAppearanceTitleMedium"
+					android:textColor="?attr/colorOnPrimary" />
+
+				<LinearLayout
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:weightSum="3">
+
+					<ImageView
+						android:layout_width="0dp"
+						android:layout_height="wrap_content"
+						android:layout_weight="1"
+						android:src="@drawable/nav_pointer" />
+				</LinearLayout>
+
+				<LinearLayout
+					android:layout_width="match_parent"
+					android:layout_height="44dp"
+					android:background="@drawable/nav_bar">
+
+					<ImageView
+						style="@style/PhoneGesturesNavButton"
+						android:background="@drawable/nav_ring"
+						android:src="@drawable/nav_back" />
+
+					<ImageView
+						android:id="@+id/nav_home"
+						style="@style/PhoneGesturesNavButton" />
+
+					<ImageView
+						android:id="@+id/nav_recents"
+						style="@style/PhoneGesturesNavButton" />
+				</LinearLayout>
+			</LinearLayout>
+
+			<ImageView
+				android:id="@+id/back_swipe"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_gravity="center_horizontal"
+				android:layout_marginTop="8dp"
+				android:importantForAccessibility="no"
+				android:src="@drawable/nav_swipe" />
 
 			<TextView
 				android:id="@+id/test_box"

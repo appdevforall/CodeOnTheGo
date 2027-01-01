@@ -19,6 +19,8 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import android.text.Spanned
@@ -28,6 +30,9 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsCompat.Type
 import androidx.core.view.isVisible
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -43,6 +48,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
+import org.robolectric.shadows.ShadowViewConfiguration
 import java.time.Duration
 import org.appdevforall.codeonthego.resources.R as ResR
 
@@ -398,6 +404,55 @@ class PhoneGesturesTest {
 		controller.recreate()
 		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_split_screen)
 		assertThat(controller.get().text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+	}
+
+	@Test
+	fun `a step says how to come back, with Back on the side where this phone has the button`() {
+		// As :app's manifest says: without it, a view stays left to right.
+		context.applicationInfo.flags = context.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+		for ((maker, direction) in listOf("OPPO" to View.LAYOUT_DIRECTION_RTL, "OnePlus" to View.LAYOUT_DIRECTION_LTR)) {
+			phone(maker)
+			setSwitch("oplus_customize_smart_apperceive_screen_capture", on = true)
+			setSwitch("oem_acc_sensor_three_finger", on = true)
+			val controller = steps()
+			val page = controller.get()
+			val bar = page.findViewById<View>(R.id.back_button)
+			assertThat(page.text(R.id.way_back)).isEqualTo(string(ResR.string.phone_gestures_way_back))
+			assertThat(bar.isVisible).isTrue()
+			assertThat(bar.layoutDirection).isEqualTo(direction)
+			assertThat(page.findViewById<View>(R.id.back_swipe).isVisible).isFalse()
+
+			controller.toSettingsAndBack()
+			assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_still_on))
+			assertThat(page.text(R.id.way_back)).isNotNull()
+			assertThat(bar.isVisible).isFalse()
+
+			// Nothing to come back from once the switches are off.
+			setSwitch("oplus_customize_smart_apperceive_screen_capture", on = false)
+			setSwitch("oplus_customize_screenshot_enable_area_screenshot", on = false)
+			setSwitch("oem_acc_sensor_three_finger", on = false)
+			controller.pause().resume()
+			assertThat(page.text(R.id.way_back)).isNull()
+		}
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+	fun `a phone without a bar of buttons goes back by a swipe`() {
+		fun swipe(
+			left: Int,
+			bottom: Int,
+		): Boolean {
+			ShadowViewConfiguration.setHasPermanentMenuKey(false)
+			val dp = context.resources.displayMetrics.density
+			val bar = Insets.of((left * dp).toInt(), 0, 0, (bottom * dp).toInt())
+			return BackButton.isSwipe(context, WindowInsetsCompat.Builder().setInsetsIgnoringVisibility(Type.navigationBars(), bar).build())
+		}
+		assertThat(swipe(left = 0, bottom = 48)).isFalse()
+		assertThat(swipe(left = 48, bottom = 0)).isFalse()
+		assertThat(swipe(left = 0, bottom = 24)).isTrue()
+		assertThat(swipe(left = 0, bottom = 0)).isTrue()
+		assertThat(BackButton.isSwipe(context, null)).isFalse()
 	}
 
 	@Test

@@ -37,6 +37,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
 import androidx.core.text.getSpans
+import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import com.google.android.material.appbar.MaterialToolbar
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -105,6 +106,12 @@ class PhoneGesturesActivity :
 		show()
 	}
 
+	/** Only now does the page know whether the phone has a Back button. */
+	override fun onAttachedToWindow() {
+		super.onAttachedToWindow()
+		show()
+	}
+
 	private fun firstPage(): Int = if (PhoneGestures.status(this) == PhoneGestures.Status.LEAVES) TEST else INTRO
 
 	private fun open(next: Int) {
@@ -132,6 +139,7 @@ class PhoneGesturesActivity :
 		showStep()
 		status(null)
 		showPicture(null)
+		showWayBack(false)
 		findViewById<View>(R.id.test_box).isVisible = false
 		button(R.id.secondary, null)
 		when (page) {
@@ -242,6 +250,7 @@ class PhoneGesturesActivity :
 			).joinToString("\n\n"),
 		)
 		showPicture(fix.picture)
+		showWayBack(true)
 		button(R.id.primary, ResR.string.phone_gestures_open_settings) {
 			// Shown when the user comes back.
 			if (runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }.isSuccess) trip = Trip.BACK
@@ -259,7 +268,25 @@ class PhoneGesturesActivity :
 			isVisible = picture != null
 			setImageResource(picture ?: 0)
 		}
-		findViewById<View>(R.id.picture_text).isVisible = picture != null
+	}
+
+	/** Says how to come back from the phone's settings. The picture is for a user who did not do that yet, and leaves room after. */
+	private fun showWayBack(shown: Boolean) {
+		val swipe = BackButton.isSwipe(this, ViewCompat.getRootWindowInsets(window.decorView))
+		val right = BackButton.isOnTheRight
+		findViewById<TextView>(R.id.way_back).apply {
+			isVisible = shown
+			setText(if (swipe) ResR.string.phone_gestures_way_back_swipe else ResR.string.phone_gestures_way_back)
+		}
+		val picture = shown && trip == Trip.NOT_YET
+		findViewById<View>(R.id.back_swipe).isVisible = picture && swipe
+		findViewById<View>(R.id.back_button).apply {
+			isVisible = picture && !swipe
+			layoutDirection = if (right) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+		}
+		// As the makers that have Back there draw them.
+		findViewById<ImageView>(R.id.nav_home).setImageResource(if (right) R.drawable.nav_square else R.drawable.nav_circle)
+		findViewById<ImageView>(R.id.nav_recents).setImageResource(if (right) R.drawable.nav_lines else R.drawable.nav_square)
 	}
 
 	private fun title(

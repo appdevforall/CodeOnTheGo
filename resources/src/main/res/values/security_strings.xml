@@ -204,8 +204,13 @@
 	<string name="phone_gestures_turn_off_split">Turn off the three-finger split screen</string>
 	<string name="phone_gestures_turn_off_all">Turn off the three-finger gestures</string>
 	<string name="phone_gestures_steps">In the phone\'s settings:
-		\n%1$s
-		\n\nWhen you finish, or if you forget a step, press Back until you see this page.</string>
+		\n%1$s</string>
+	<!-- How to come back to the page: above a picture of the phone's Back button with the callout phone_gestures_this_is_back,
+		or, on a phone without that button, above a picture of the swipe. -->
+	<string name="phone_gestures_way_back">When you finish, or if you forget a step, tap Back until you see this page.</string>
+	<string name="phone_gestures_way_back_swipe">When you finish, or if you forget a step, swipe from the left edge of the screen to the
+		middle. Do this until you see this page.</string>
+	<string name="phone_gestures_this_is_back">This is Back</string>
 	<string name="phone_gestures_steps_oppo_screenshot">1. Tap \"System settings\".
 		\n2. Tap \"Screenshot\".
 		\n3. Turn off each switch that says \"3-finger\".</string>
