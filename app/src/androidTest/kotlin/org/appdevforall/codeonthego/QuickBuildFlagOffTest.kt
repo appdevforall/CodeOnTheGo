@@ -4,12 +4,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kaspersky.kaspresso.testcases.api.testcase.TestCase
-import org.appdevforall.codeonthego.activities.SplashActivity
+import org.appdevforall.codeonthego.activities.LauncherActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
-import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
-import org.appdevforall.codeonthego.helper.setExperimentForTest
+import org.appdevforall.codeonthego.helper.readExperimentsFile
+import org.appdevforall.codeonthego.helper.setExperimentsForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
+import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonAbsent
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonShown
 import org.appdevforall.codeonthego.utils.EditorActivityActions
@@ -39,34 +40,34 @@ private const val TOOLBAR_TIMEOUT_MS = 15_000L
  */
 @RunWith(AndroidJUnit4::class)
 class QuickBuildFlagOffTest : TestCase() {
-	private var hadExperimentsFlag = false
+	private var originalExperimentsFile: String? = null
 
 	@Test
 	fun test_noExperimentsFlagHidesQuickBuild() =
 		before {
 			// A dev device may legitimately have experiments enabled; restore whatever
 			// state this test found.
-			hadExperimentsFlag = isExperimentsFlagSet()
+			originalExperimentsFile = readExperimentsFile()
 			IJdkDistributionProvider.getInstance().loadDistributions()
 		}.after {
-			setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
+			writeExperimentsFile(originalExperimentsFile)
 			// Leave the toolbar matching the restored flag so a later test does not
 			// inherit this one's registry.
 			runCatching { rebuildEditorToolbar() }
 		}.run {
 			step("Launch app") {
-				ActivityScenario.launch(SplashActivity::class.java)
+				ActivityScenario.launch(LauncherActivity::class.java)
 				waitForMainHomeOrEditorUi(device.uiDevice)
 			}
 
 			step("Experiments on: the toolbar carries Quick Build") {
-				setExperimentForTest(Experiment.QUICK_BUILD, true)
+				setExperimentsForTest(Experiment.QUICK_BUILD)
 				rebuildEditorToolbar()
 				assertQuickBuildButtonShown(TOOLBAR_TIMEOUT_MS)
 			}
 
 			step("Experiments off: the toolbar drops Quick Build") {
-				setExperimentForTest(Experiment.QUICK_BUILD, false)
+				setExperimentsForTest()
 				rebuildEditorToolbar()
 				assertQuickBuildButtonAbsent(TOOLBAR_TIMEOUT_MS)
 			}

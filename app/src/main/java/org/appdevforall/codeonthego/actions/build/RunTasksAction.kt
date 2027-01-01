@@ -48,10 +48,7 @@ class RunTasksAction(
 	override suspend fun execAction(data: ActionData): Any {
 		if (refuseWhileSlotBusy(data)) return false
 		data.requireActivity().saveAll(requestSync = false)
-		dialog?.dismiss()
-		dialog = null
-		dialog = RunTasksDialogFragment()
-		return dialog!!
+		return RunTasksDialogFragment()
 	}
 
 	override fun postExec(
@@ -62,8 +59,18 @@ class RunTasksAction(
 			return
 		}
 
-		val activity = data.getActivity()!!
-		result.show(activity.supportFragmentManager, this.id)
+		// execAction ran in the background, so the editor may have closed or stopped since the tap.
+		val activity = data.getActivity() ?: return
+		if (activity.isFinishing || activity.isDestroyed) return
+		val fragmentManager = activity.supportFragmentManager
+		if (fragmentManager.isDestroyed || fragmentManager.isStateSaved) return
+
+		// Look up by tag, not by field: actions are re-created while the editor stays open.
+		if (fragmentManager.findFragmentByTag(id) != null) return
+
+		dialog = result
+		// Attach now, so a second tap already queued on the main thread finds this dialog.
+		result.showNow(fragmentManager, id)
 	}
 
 	override fun destroy() {

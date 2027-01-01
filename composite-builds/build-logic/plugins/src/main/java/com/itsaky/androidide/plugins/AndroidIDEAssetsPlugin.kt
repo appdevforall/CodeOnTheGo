@@ -104,6 +104,15 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add logsender.aar
 				registerLogSenderAarCopierTask(variant, variantNameCapitalized)
 
+				// Add sqlite-debugger-release.aar
+				registerSqliteDebuggerAarCopierTask(variant, variantNameCapitalized)
+
+				// Add sqlite-rewrite-runtime-release.aar
+				registerSqliteRewriteRuntimeAarCopierTask(variant, variantNameCapitalized)
+
+				// Add target-runtime-release.aar
+				registerTargetRuntimeAarCopierTask(variant, variantNameCapitalized)
+
 				// Plugin zips are skipped for split-assets variants (see registerAppZipCopierTask).
 				registerAppZipCopierTask(
 					variant = variant,
@@ -226,6 +235,54 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 			projectTask = "assemble${flavorName.capitalized()}Release",
 		) { project ->
 			project.layout.buildDirectory.file("outputs/aar/logsender-$flavorName-release.aar")
+		}
+	}
+
+	/**
+	 * The debugger module has no v7/v8 flavors: one AAR carries both ABIs, so every variant bundles
+	 * the same file. The release build type, as for logsender.
+	 */
+	private fun Project.registerSqliteDebuggerAarCopierTask(
+		variant: Variant,
+		variantName: String,
+	) {
+		addProjectArtifactToAssets<AddFileToAssetsTask>(
+			variant = variant,
+			taskName = "copy${variantName}SqliteDebuggerAar",
+			projectPath = ":subprojects:sqlite-debugger",
+			projectTask = "assembleRelease",
+		) { project ->
+			project.layout.buildDirectory.file("outputs/aar/sqlite-debugger-release.aar")
+		}
+	}
+
+	/** Java only, no v7/v8 flavors: every variant bundles the same file. The release build type, as above. */
+	private fun Project.registerSqliteRewriteRuntimeAarCopierTask(
+		variant: Variant,
+		variantName: String,
+	) {
+		addProjectArtifactToAssets<AddFileToAssetsTask>(
+			variant = variant,
+			taskName = "copy${variantName}SqliteRewriteRuntimeAar",
+			projectPath = ":subprojects:sqlite-rewrite-runtime",
+			projectTask = "assembleRelease",
+		) { project ->
+			project.layout.buildDirectory.file("outputs/aar/sqlite-rewrite-runtime-release.aar")
+		}
+	}
+
+	/** Java only, no v7/v8 flavors, like the SQLite rewrite runtime (ADFA-7162). */
+	private fun Project.registerTargetRuntimeAarCopierTask(
+		variant: Variant,
+		variantName: String,
+	) {
+		addProjectArtifactToAssets<AddFileToAssetsTask>(
+			variant = variant,
+			taskName = "copy${variantName}TargetRuntimeAar",
+			projectPath = ":subprojects:target-runtime",
+			projectTask = "assembleRelease",
+		) { project ->
+			project.layout.buildDirectory.file("outputs/aar/target-runtime-release.aar")
 		}
 	}
 

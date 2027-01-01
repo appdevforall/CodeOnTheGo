@@ -70,39 +70,126 @@ class NativeDebugEngine : DebugEngine {
 
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
+	override fun setRowCapture(
+		maxRowsPerStatement: Int,
+		maxValueBytes: Int,
+		maxRowBytes: Int,
+	) = NativeBridge.setRowCapture(maxRowsPerStatement, maxValueBytes, maxRowBytes)
+
 	override fun openServerConnection(
 		path: String,
 		writable: Boolean,
 	): ServerConnection = NativeServerConnection(NativeBridge.openServer(path.toByteArray(Charsets.UTF_8), writable))
 
-	private class NativeServerConnection(
+	/** The per-connection calls [NativeServerConnection] makes into [NativeBridge]; a seam for tests. */
+	internal interface ConnectionCalls {
+		fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			names: Array<ByteArray>?,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?>
+
+		fun suggestIndexes(
+			handle: Long,
+			sqlUtf8: ByteArray,
+			sample: Int,
+			deadlineMillis: Long,
+		): Array<String?>
+
+		fun interrupt(handle: Long): Boolean
+
+		fun close(handle: Long)
+	}
+
+	private object NativeCalls : ConnectionCalls {
+		override fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			names: Array<ByteArray>?,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?> =
+			NativeBridge.query(
+				handle,
+				sql,
+				args,
+				names,
+				offset,
+				limits.maxRows,
+				limits.maxTextBytes,
+				limits.maxBlobBytes,
+				limits.maxTotalBytes,
+				deadlineMillis,
+			)
+
+		override fun suggestIndexes(
+			handle: Long,
+			sqlUtf8: ByteArray,
+			sample: Int,
+			deadlineMillis: Long,
+		): Array<String?> = NativeBridge.suggestIndexes(handle, sqlUtf8, sample, deadlineMillis)
+
+		override fun interrupt(handle: Long): Boolean = NativeBridge.interrupt(handle)
+
+		override fun close(handle: Long) = NativeBridge.close(handle)
+	}
+
+	internal class NativeServerConnection(
 		private var handle: Long,
+		private val calls: ConnectionCalls = NativeCalls,
 	) : ServerConnection {
+		/** Guards [handle] against [close] while [interrupt] uses it from another thread. */
+		private val state = Any()
+
+		/** From before [NativeBridge.query] or [NativeBridge.suggestIndexes] is called until it returns; set under [state]. */
+		@Volatile private var querying = false
+
+		/** An [interrupt] that came while no query was running, for the next [query] or [suggestIndexes]. Under [state]. */
+		private var pendingInterrupt = false
+
+		/** Runs [block], a native call [interrupt] can reach, after taking a pending interrupt. */
+		private fun <T> interruptible(block: () -> T): T {
+			synchronized(state) {
+				if (pendingInterrupt) {
+					pendingInterrupt = false
+					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
+				querying = true
+			}
+			try {
+				return block()
+			} finally {
+				querying = false
+			}
+		}
+
 		override fun query(
 			sql: String,
 			args: List<Any?>,
+			argNames: List<String>?,
 			offset: Long,
 			limits: QueryLimits,
 			deadlineMillis: Long,
 		): QueryResult {
 			check(handle != 0L) { "the connection is closed" }
 			require(offset >= 0) { "offset $offset is negative" }
-			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
-				"bad limits $limits"
-			}
-			val result =
-				NativeBridge.query(
-					handle,
-					sql,
-					Array(args.size) { bindable(args[it]) },
-					offset,
-					limits.maxRows,
-					limits.maxTextBytes,
-					limits.maxBlobBytes,
-					limits.maxTotalBytes,
-					deadlineMillis,
-				)
+			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
+			limits.requireValid()
+			val bound = Array(args.size) { bindable(args[it]) }
+			val names = argNames?.map { it.toByteArray(Charsets.UTF_8) }?.toTypedArray()
+			val result = interruptible { calls.query(handle, sql, bound, names, offset, limits, deadlineMillis) }
 
+			return rowsOf(result)
+		}
+
+		/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
+		private fun rowsOf(result: Array<Any?>): QueryResult {
 			@Suppress("UNCHECKED_CAST")
 			val columns = (result[0] as Array<String>).asList()
 
@@ -111,13 +198,96 @@ class NativeDebugEngine : DebugEngine {
 			val counts = result[2] as LongArray
 			val cut = HashSet<Long>()
 			for (i in 2 until counts.size) cut += counts[i]
-			return QueryResult(columns, rows, truncatedCells = counts[0].toInt(), hasMore = counts[1] != 0L, truncatedCellIndexes = cut)
+			@Suppress("UNCHECKED_CAST")
+			val declaredTypes = (result[3] as Array<String?>).asList()
+			return QueryResult(
+				columns,
+				rows,
+				truncatedCells = counts[0].toInt(),
+				hasMore = counts[1] != 0L,
+				truncatedCellIndexes = cut,
+				declaredTypes = declaredTypes,
+			)
+		}
+
+		override fun suggestIndexes(
+			sql: String,
+			sample: Int,
+			deadlineMillis: Long,
+		): IndexSuggestions {
+			check(handle != 0L) { "the connection is closed" }
+			require(sample in 0..100) { "sample $sample outside 0..100" }
+			val utf8 = sql.toByteArray(Charsets.UTF_8)
+			val r = interruptible { calls.suggestIndexes(handle, utf8, sample, deadlineMillis) }
+			val statements = (0 until (r.size - 1) / 3).map { i -> StatementSuggestion(r[1 + 3 * i] ?: "", r[2 + 3 * i], r[3 + 3 * i]) }
+			return IndexSuggestions(r[0], statements)
+		}
+
+		override fun execute(
+			sql: String,
+			args: List<Any?>,
+			argNames: List<String>?,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): ExecuteResult {
+			check(handle != 0L) { "the connection is closed" }
+			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
+			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
+				"bad limits $limits"
+			}
+			val result =
+				NativeBridge.execute(
+					handle,
+					sql,
+					Array(args.size) { bindable(args[it]) },
+					argNames?.map { it.toByteArray(Charsets.UTF_8) }?.toTypedArray(),
+					limits.maxRows,
+					limits.maxTextBytes,
+					limits.maxBlobBytes,
+					limits.maxTotalBytes,
+					deadlineMillis,
+				)
+			val counts = result[4] as LongArray
+			return ExecuteResult(
+				changes = counts[0],
+				lastInsertRowid = counts[1].takeIf { it != Long.MIN_VALUE },
+				rows = rowsOf(result),
+			)
+		}
+
+		override fun interrupt() {
+			synchronized(state) {
+				if (handle == 0L) return
+				if (!querying) {
+					pendingInterrupt = true
+					return
+				}
+			}
+			// The native side only reaches a call once NativeBridge.query or suggestIndexes has registered it, a few
+			// microseconds after querying is set: retry across that gap. It ends when the query returns.
+			while (true) {
+				synchronized(state) {
+					if (handle == 0L || !querying || calls.interrupt(handle)) return
+				}
+				try {
+					Thread.sleep(1)
+				} catch (e: InterruptedException) {
+					Thread.currentThread().interrupt()
+					return
+				}
+			}
+		}
+
+		override fun clearInterrupt() {
+			synchronized(state) { pendingInterrupt = false }
 		}
 
 		override fun close() {
-			val h = handle
-			handle = 0
-			if (h != 0L) NativeBridge.close(h)
+			synchronized(state) {
+				val h = handle
+				handle = 0
+				if (h != 0L) calls.close(h)
+			}
 		}
 
 		private fun bindable(value: Any?): Any? =
