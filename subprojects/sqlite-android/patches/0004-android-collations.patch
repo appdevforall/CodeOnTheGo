@@ -1,0 +1,105 @@
+--- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
++++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
+@@ -130,7 +130,7 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
+             SQLiteCustomFunction function);
+     private static native void nativeRegisterFunction(long connectionPtr,
+         SQLiteFunction function);
+-    private static native void nativeRegisterLocalizedCollators(long connectionPtr, String locale);
++    private static native void nativeRegisterLocalizedCollators(long connectionPtr, java.util.Locale locale);
+     private static native long nativePrepareStatement(long connectionPtr, String sql);
+     private static native void nativeFinalizeStatement(long connectionPtr, long statementPtr);
+     private static native int nativeGetParameterCount(long connectionPtr, long statementPtr);
+@@ -397,7 +397,7 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
+     private void setLocaleFromConfiguration() {
+         // Register the localized collators.
+         final String newLocale = mConfiguration.locale.toString();
+-        nativeRegisterLocalizedCollators(mConnectionPtr, newLocale);
++        nativeRegisterLocalizedCollators(mConnectionPtr, mConfiguration.locale);
+ 
+         // If the database is read-only, we cannot modify the android metadata table
+         // or existing indexes.
+--- a/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
++++ b/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
+@@ -31,6 +31,8 @@
+ #include "CursorWindow.h"
+ // Code on the Go (ADFA-7457): Android's SQL functions, in src/main/cpp
+ #include "cogo_android.h"
++// Code on the Go (ADFA-7948): Android's collations, in src/main/cpp
++#include "cogo_collations.h"
+ 
+ // Set to 1 to use UTF16 storage for localized indexes.
+ #define UTF16_STORAGE 0
+@@ -110,31 +112,6 @@ static int sqliteProgressHandlerCallback(void* data) {
+     return connection->canceled;
+ }
+ 
+-/*
+-** This function is a collation sequence callback equivalent to the built-in
+-** BINARY sequence. 
+-**
+-** Stock Android uses a modified version of sqlite3.c that calls out to a module
+-** named "sqlite3_android" to add extra built-in collations and functions to
+-** all database handles. Specifically, collation sequence "LOCALIZED". For now,
+-** this module does not include sqlite3_android (since it is difficult to build
+-** with the NDK only). Instead, this function is registered as "LOCALIZED" for all
+-** new database handles. 
+-*/
+-static int coll_localized(
+-  void *not_used,
+-  int nKey1, const void *pKey1,
+-  int nKey2, const void *pKey2
+-){
+-  int rc, n;
+-  n = nKey1<nKey2 ? nKey1 : nKey2;
+-  rc = memcmp(pKey1, pKey2, n);
+-  if( rc==0 ){
+-    rc = nKey1 - nKey2;
+-  }
+-  return rc;
+-}
+-
+ static jlong nativeOpen(JNIEnv* env, jclass clazz, jstring pathStr, jint openFlags,
+         jstring labelStr, jboolean enableTrace, jboolean enableProfile) {
+ 
+@@ -149,7 +126,8 @@ static jlong nativeOpen(JNIEnv* env, jclass clazz, jstring pathStr, jint openFla
+         throw_sqlite3_exception_errcode(env, err, "Could not open database");
+         return 0;
+     }
+-    err = sqlite3_create_collation(db, "localized", SQLITE_UTF8, 0, coll_localized);
++    // Code on the Go (ADFA-7948): Android's UNICODE. nativeRegisterLocalizedCollators adds LOCALIZED.
++    err = cogo_register_unicode_collation(env, db);
+     if (err != SQLITE_OK) {
+         env->ReleaseStringUTFChars(pathStr, pathChars);
+         env->ReleaseStringUTFChars(labelStr, labelChars);
+@@ -425,18 +403,13 @@ static void nativeRegisterUpdateHook(JNIEnv* env, jclass clazz, jlong connection
+ }
+ 
+ static void nativeRegisterLocalizedCollators(JNIEnv* env, jclass clazz, jlong connectionPtr,
+-        jstring localeStr) {
++        jobject locale) {
+     SQLiteConnection* connection = reinterpret_cast<SQLiteConnection*>(connectionPtr);
+-#if 0
+-    const char* locale = env->GetStringUTFChars(localeStr, NULL);
+-
+-    int err = register_localized_collators(connection->db, locale, UTF16_STORAGE);
+-    env->ReleaseStringUTFChars(localeStr, locale);
+-
++    // Code on the Go (ADFA-7948): ours, in src/main/cpp/cogo_collations.cpp. It takes the Locale itself.
++    int err = cogo_register_localized_collation(env, connection->db, locale);
+     if (err != SQLITE_OK) {
+-        throw_sqlite3_exception(env, connection->db);
++        throw_sqlite3_exception_errcode(env, err, "Could not register the LOCALIZED collation");
+     }
+-#endif
+ }
+ 
+ static jlong nativePrepareStatement(JNIEnv* env, jclass clazz, jlong connectionPtr,
+@@ -992,7 +965,7 @@ static JNINativeMethod sMethods[] =
+             (void*)nativeRegisterCustomFunction },
+     { "nativeRegisterFunction", "(JLio/requery/android/database/sqlite/SQLiteFunction;)V",
+             (void*)nativeRegisterFunction },
+-    { "nativeRegisterLocalizedCollators", "(JLjava/lang/String;)V",
++    { "nativeRegisterLocalizedCollators", "(JLjava/util/Locale;)V",
+             (void*)nativeRegisterLocalizedCollators },
+     { "nativePrepareStatement", "(JLjava/lang/String;)J",
+             (void*)nativePrepareStatement },

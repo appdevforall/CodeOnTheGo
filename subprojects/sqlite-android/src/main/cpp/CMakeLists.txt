@@ -23,6 +23,8 @@ add_library(sqlite3x SHARED
 	${SQLITE}/sqlite3.c
 	# Android's own SQL functions (ADFA-7457)
 	cogo_android.cpp
+	# Android's LOCALIZED and UNICODE collations (ADFA-7948)
+	cogo_collations.cpp
 	${AOSP}/PhoneNumberUtils.cpp
 	${AOSP}/OldPhoneNumberUtils.cpp)
 

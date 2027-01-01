@@ -130,7 +130,7 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
             SQLiteCustomFunction function);
     private static native void nativeRegisterFunction(long connectionPtr,
         SQLiteFunction function);
-    private static native void nativeRegisterLocalizedCollators(long connectionPtr, String locale);
+    private static native void nativeRegisterLocalizedCollators(long connectionPtr, java.util.Locale locale);
     private static native long nativePrepareStatement(long connectionPtr, String sql);
     private static native void nativeFinalizeStatement(long connectionPtr, long statementPtr);
     private static native int nativeGetParameterCount(long connectionPtr, long statementPtr);
@@ -397,7 +397,7 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
     private void setLocaleFromConfiguration() {
         // Register the localized collators.
         final String newLocale = mConfiguration.locale.toString();
-        nativeRegisterLocalizedCollators(mConnectionPtr, newLocale);
+        nativeRegisterLocalizedCollators(mConnectionPtr, mConfiguration.locale);
 
         // If the database is read-only, we cannot modify the android metadata table
         // or existing indexes.
