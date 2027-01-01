@@ -9,8 +9,10 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.commons.CodeSizeEvaluator
 import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
+import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -83,16 +85,34 @@ object LoopCheckWriter {
 		val code = method.instructions
 		// LoopChecks leaves a class's initializer alone: an error would make the class unusable.
 		if (code.size() == 0 || method.name == "<clinit>") return
-		val before = code.filter { insn -> targets(insn).any { code.indexOf(it) < code.indexOf(insn) } }.toMutableList()
+		val before = code.filter { insn -> targets(insn).any { code.indexOf(it) < code.indexOf(insn) } }
 		// Loops of libraries end by it, and recursion that is wide rather than deep. Not in a constructor, before super().
-		if (method.name != "<init>" && code.any { it.opcode in Opcodes.INVOKEVIRTUAL..Opcodes.INVOKEDYNAMIC }) {
-			code.firstOrNull { it.opcode >= 0 }?.let { if (it !in before) before += it }
-		}
-		if (before.isEmpty()) return
+		val atStart = method.name != "<init>" && code.any { it.opcode in Opcodes.INVOKEVIRTUAL..Opcodes.INVOKEDYNAMIC }
+		val count = before.size + if (atStart) 1 else 0
+		if (count == 0) return
 		val size = CodeSizeEvaluator(null).also(method::accept).maxSize
-		if (size + before.size * CALL_SIZE > MAX_CODE) return
+		if (size + count * CALL_SIZE > MAX_CODE) return
 		// It takes and returns nothing, so no stack map frame and no maximum changes.
-		for (insn in before) code.insertBefore(insn, MethodInsnNode(Opcodes.INVOKESTATIC, HELPER, "check", "()V", false))
+		for (insn in before) code.insertBefore(insn, check())
+		if (atStart) code.insert(startCheck(code))
+	}
+
+	private fun check() = MethodInsnNode(Opcodes.INVOKESTATIC, HELPER, "check", "()V", false)
+
+	/**
+	 * For before the first label: a stack map frame can name a NEW by the label in front of it, which must stay there. With the first line's
+	 * number, or a step into the method would stop nowhere.
+	 */
+	private fun startCheck(code: InsnList): InsnList {
+		val start = InsnList()
+		val line = code.takeWhile { it.opcode < 0 }.filterIsInstance<LineNumberNode>().firstOrNull()
+		if (line != null) {
+			val label = LabelNode()
+			start.add(label)
+			start.add(LineNumberNode(line.line, label))
+		}
+		start.add(check())
+		return start
 	}
 
 	private fun targets(insn: AbstractInsnNode): List<LabelNode> =

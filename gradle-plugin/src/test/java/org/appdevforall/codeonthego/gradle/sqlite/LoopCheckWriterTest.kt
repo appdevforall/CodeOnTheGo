@@ -8,6 +8,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 
@@ -27,6 +28,7 @@ class LoopCheckWriterTest {
 				public static final java.util.concurrent.locks.ReentrantLock OTHER = new java.util.concurrent.locks.ReentrantLock();
 				public static int cleaned, caught, fine;
 				static int leaf(int a) { return a + 1; }
+				static Object creates(int a) { return new StringBuilder(a > 0 ? a : leaf(a)); }
 				static void empty() { while (true) { } }
 				static void counted() { for (int i = 0; i >= 0; i = (i + 1) & 1023) sink = i; }
 				static void tail() { do { sink++; } while (sink != -1); }
@@ -163,6 +165,17 @@ class LoopCheckWriterTest {
 		assertThat(checksIn(bytes, "fib")).isEqualTo(1)
 		assertThat(checksIn(bytes, "empty")).isEqualTo(1)
 		assertThat(checksIn(bytes, "<clinit>")).isEqualTo(0)
+	}
+
+	/** D8 of AGP 9.3 fails on the class otherwise, and the JVM too. */
+	@Test
+	fun `a method that begins with a new object and a choice stays valid`() {
+		val creates = loader(0).loadClass("x.App").getDeclaredMethod("creates", Int::class.java).apply { isAccessible = true }
+		assertThat((creates.invoke(null, 5) as StringBuilder).capacity()).isEqualTo(5)
+		val node = ClassNode().also { ClassReader(rewrite(compiled.getValue("x/App"))).accept(it, 0) }
+		val code = node.methods.single { it.name == "creates" }.instructions
+		val firstLine = code.first { it is LineNumberNode || it.opcode >= 0 }
+		assertThat(firstLine).isInstanceOf(LineNumberNode::class.java)
 	}
 
 	@Test
