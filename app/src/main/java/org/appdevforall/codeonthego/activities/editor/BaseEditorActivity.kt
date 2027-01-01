@@ -1973,6 +1973,9 @@ abstract class BaseEditorActivity :
 					if (newState == BottomSheetBehavior.STATE_EXPANDED) {
 						provideCurrentEditor()?.editor?.ensureWindowsDismissed()
 					}
+					if (newState == BottomSheetBehavior.STATE_HALF_EXPANDED) {
+						provideCurrentEditor()?.uncoverStoppedLine()
+					}
 				}
 
 				override fun onSlide(
@@ -2034,6 +2037,12 @@ abstract class BaseEditorActivity :
 			invalidateOptionsMenu()
 			content.bottomSheet.onSoftInputChanged()
 		}
+	}
+
+	/** How many pixels at the bottom of [editor] are behind the open bottom panel. */
+	fun heightBehindBottomSheet(editor: View): Int {
+		val content = contentOrNull ?: return 0
+		return content.bottomSheet.heightInFrontOf(editor, scale = content.viewContainer.scaleY)
 	}
 
 	fun setEditorSearchModeActive(isActive: Boolean) {

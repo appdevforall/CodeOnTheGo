@@ -37,6 +37,7 @@ import android.widget.EditText
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.ScrollEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.lang.Language
@@ -218,6 +219,9 @@ open class IDEEditor
 		 * Whether the cursor position change animation is enabled for the editor.
 		 */
 		var isEnsurePosAnimEnabled = true
+
+		/** Returns how many pixels at the bottom of this editor are behind another view. Null if none can be. */
+		var coveredHeight: (() -> Int)? = null
 
 		/**
 		 * The text searcher for the editor.
@@ -650,8 +654,47 @@ open class IDEEditor
 			column: Int,
 			noAnimation: Boolean,
 		) {
-			super.ensurePositionVisible(line, column, !isEnsurePosAnimEnabled || noAnimation)
+			val skipAnimation = !isEnsurePosAnimEnabled || noAnimation
+			super.ensurePositionVisible(line, column, skipAnimation)
+			scrollAboveCover(line, column, skipAnimation)
 		}
+
+		/** Scrolls [line] above the view that has just covered it. Does nothing if it was not in view. */
+		fun uncoverLine(line: Int) {
+			if (isReleased || line >= lineCount) return
+			val rowTop = layout.getCharLayoutOffset(line, 0)[0] - rowHeight
+			if (rowTop < targetOffsetY + height) scrollAboveCover(line, 0, skipAnimation = false)
+		}
+
+		/** The superclass counts with the full height, so the position can still be behind [coveredHeight]. */
+		private fun scrollAboveCover(
+			line: Int,
+			column: Int,
+			skipAnimation: Boolean,
+		) {
+			val covered = coveredHeight?.invoke() ?: return
+			val visible = height - covered
+			if (covered <= 0 || visible < rowHeight * 2) return
+
+			val rowBottom = layout.getCharLayoutOffset(line, column)[0].toInt()
+			if (rowBottom <= targetOffsetY + visible) return
+			val targetX = if (scroller.isFinished) offsetX else scroller.finalX
+
+			// By default the text can scroll up by half of the height. The last lines may need more.
+			val extraSpace = ((covered + rowHeight) / height.toFloat()).coerceAtMost(1f)
+			if (verticalExtraSpaceFactor < extraSpace) verticalExtraSpaceFactor = extraSpace
+
+			val targetY = (rowBottom - visible + rowHeight).coerceIn(0, scrollMaxY)
+			scroller.forceFinished(true)
+			dispatchEvent(ScrollEvent(this, offsetX, offsetY, targetX, targetY, ScrollEvent.CAUSE_MAKE_POSITION_VISIBLE))
+			scroller.startScroll(offsetX, offsetY, targetX - offsetX, targetY - offsetY)
+			if (skipAnimation) scroller.abortAnimation()
+			invalidate()
+		}
+
+		/** Where the editor ends up when the scroll that is running has finished. */
+		private val targetOffsetY: Int
+			get() = if (scroller.isFinished) offsetY else scroller.finalY
 
 		override fun getTabWidth(): Int = EditorPreferences.tabSize
 
