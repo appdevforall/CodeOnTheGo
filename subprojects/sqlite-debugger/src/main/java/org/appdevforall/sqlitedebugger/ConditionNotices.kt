@@ -21,7 +21,7 @@ internal class ConditionNotices(
 ) : (ConditionNotice) -> Unit {
 	private val untold = ArrayDeque<String>()
 
-	/** Used on [handler]'s thread only: the breakpoints whose conditions still run. */
+	/** Used on [handler]'s thread only: what still runs, by [ConditionNotice.runId]. */
 	private val stuck = LinkedHashMap<Long, ConditionNotice>()
 	private val hide = Runnable { guarded(view::hide) }
 
@@ -40,7 +40,7 @@ internal class ConditionNotices(
 
 	private fun shown(notice: ConditionNotice) {
 		handler.removeCallbacks(hide)
-		if (notice.stuck) stuck[notice.breakpointId] = notice else stuck.remove(notice.breakpointId)
+		if (notice.stuck) stuck[notice.runId] = notice else stuck.remove(notice.runId)
 		// One that the app still waits for matters more than one that has ended.
 		val waiting = stuck.values.lastOrNull()
 		if (waiting == null && notice.limitMs == 0) {

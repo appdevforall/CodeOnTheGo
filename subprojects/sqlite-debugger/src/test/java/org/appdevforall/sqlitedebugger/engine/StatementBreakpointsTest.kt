@@ -418,10 +418,13 @@ class StatementBreakpointsTest {
 		assertThat(synchronized(saves) { saves.last() }.single().enabled).isFalse()
 		assertThat(breakpoints.list().single().offReason).contains("did not end within 50 ms")
 		assertThat(breakpoints.runningCondition(id)).isNotNull()
+		// The user's newer choice stays when the old run ends.
+		breakpoints.setEnabled(id, true)
 		assertThat(expressions.interrupts.get()).isGreaterThan(0)
 		goOn.countDown()
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.runningCondition(id)).isNull()
+		assertThat(breakpoints.list().single().active).isTrue()
 	}
 
 	@Test

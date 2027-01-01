@@ -1447,15 +1447,13 @@ class StatementBreakpoints(
 			val message = t.message ?: t.toString()
 			val known = expressionErrors.put(breakpoint.id, message)
 			if (known == null) log("breakpoint ${breakpoint.id}'s condition failed on a statement, which it did not pause; logged once", t)
-			if (t is ConditionTooSlowException) {
-				turnOff(breakpoint.id, message)
-				conditionNotice(ConditionNotice(breakpoint.id, breakpoint.conditionLimitMs, Thread.currentThread().name, false))
-			}
 			false
 		} finally {
 			debuggerWorks.set(false)
 		}
 	}
+
+	private fun isActive(id: Long) = breakpoints.any { it.id == id && it.active }
 
 	/**
 	 * After a condition took too long: or each statement of the app's would take as long, also after a restart. Not restored: checking its
@@ -1480,7 +1478,7 @@ class StatementBreakpoints(
 		val values = expression.bind(facts.args, facts::columns, typeOf)
 		if (values == null) return false
 		val interrupt = expressions.interrupter(facts.sqlite3)
-		return conditionRuns.run(breakpoint.id, breakpoint.conditionLimitMs, onMainThread(), { interrupt() }) {
+		return conditionRuns.run(breakpoint.id, breakpoint.conditionLimitMs, onMainThread(), { isActive(breakpoint.id) }, { interrupt() }) {
 			expressions.evaluate(facts.sqlite3, expression.sql, values)
 		}
 	}
@@ -1495,7 +1493,7 @@ class StatementBreakpoints(
 		val values = if (condition.usesColumns) condition.values(facts.args, facts.columns, typeOf) else emptyMap()
 		val args = condition.args(facts.args)
 		// The limit is JavaScript's own, which does not count the wait for another thread's script.
-		return conditionRuns.run(breakpoint.id, 0, onMainThread(), javaScript::stop) { run ->
+		return conditionRuns.run(breakpoint.id, 0, onMainThread(), { isActive(breakpoint.id) }, javaScript::stop) { run ->
 			javaScript.evaluate(condition.text, args, values, breakpoint.conditionLimitMs, run)
 		}
 	}

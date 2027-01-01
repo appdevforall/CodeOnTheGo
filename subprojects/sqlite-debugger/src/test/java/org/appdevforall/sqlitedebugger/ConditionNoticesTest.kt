@@ -37,26 +37,37 @@ class ConditionNoticesTest {
 
 	@Test
 	fun `a condition that ended is shown for a while, one that did not until it ends`() {
-		notices(ConditionNotice(1, 1000, "main", false))
+		notices(ConditionNotice(11, 1, 1000, "main", false))
 		seconds(5)
 		assertThat(calls).containsExactly("1 false")
 		seconds(6)
 		assertThat(calls).containsExactly("1 false", "hide").inOrder()
 
 		calls.clear()
-		notices(ConditionNotice(2, 1000, "main", true, "Names.f(F.kt:4)"))
-		notices(ConditionNotice(1, 1000, "main", false))
+		notices(ConditionNotice(12, 2, 1000, "main", true, "Names.f(F.kt:4)"))
+		notices(ConditionNotice(11, 1, 1000, "main", false))
 		seconds(60)
 		assertThat(calls).containsExactly("2 true", "2 true")
-		notices(ConditionNotice(2, 1000, "main", false))
+		notices(ConditionNotice(12, 2, 1000, "main", false))
 		seconds(11)
 		assertThat(calls).containsExactly("2 true", "2 true", "2 false", "hide").inOrder()
 	}
 
 	@Test
+	fun `the window stays until the last thread goes on`() {
+		for (run in 1L..2L) notices(ConditionNotice(run, 5, 1000, "t", true))
+		notices(ConditionNotice(1, 5, 1000, "t", false))
+		seconds(60)
+		assertThat(calls.last()).isEqualTo("5 true")
+		notices(ConditionNotice(2, 5, 1000, "t", false))
+		seconds(11)
+		assertThat(calls.last()).isEqualTo("hide")
+	}
+
+	@Test
 	fun `one that the user turned off is hidden as it ends`() {
-		notices(ConditionNotice(2, 0, "main", true))
-		notices(ConditionNotice(2, 0, "main", false))
+		notices(ConditionNotice(12, 2, 0, "main", true))
+		notices(ConditionNotice(12, 2, 0, "main", false))
 		seconds(0)
 		assertThat(calls).containsExactly("2 true", "hide").inOrder()
 		assertThat(notices.take()).hasSize(1)
@@ -64,8 +75,8 @@ class ConditionNoticesTest {
 
 	@Test
 	fun `a client is told once`() {
-		notices(ConditionNotice(2, 1000, "main", true, "Names.f(F.kt:4)"))
-		notices(ConditionNotice(1, 1000, "main", false))
+		notices(ConditionNotice(12, 2, 1000, "main", true, "Names.f(F.kt:4)"))
+		notices(ConditionNotice(11, 1, 1000, "main", false))
 		val (stuck, ended) = notices.take()
 		assertThat(stuck).contains("main waits for it, at Names.f(F.kt:4). The breakpoint is off now.")
 		assertThat(ended).contains("breakpoint 1 took longer than 1000 ms")
@@ -84,9 +95,9 @@ class ConditionNoticesTest {
 				.views
 				.filterIsInstance<TextView>()
 				.map { it.text.toString() }
-		window.show(ConditionNotice(2, 1000, "main", true, "Names.f(F.kt:4)"))
+		window.show(ConditionNotice(12, 2, 1000, "main", true, "Names.f(F.kt:4)"))
 		assertThat(texts().single()).contains("SQL breakpoint 2 does not end, and the app waits at Names.f(F.kt:4).")
-		window.show(ConditionNotice(2, 1000, "main", false))
+		window.show(ConditionNotice(12, 2, 1000, "main", false))
 		assertThat(texts()).containsExactly("SQL breakpoint 2 was turned off: its condition took longer than 1000 ms.")
 		window.hide()
 		assertThat(texts()).isEmpty()

@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** A breakpoint's condition did not end in time. */
 class ConditionTooSlowException(
-	limitMs: Int,
+	val limitMs: Int,
 ) : Exception("it did not end within $limitMs ms")
 
 /** The user turned a breakpoint off while its condition ran. */
@@ -15,6 +15,8 @@ internal class ConditionStoppedException : Exception("the breakpoint was turned 
 
 /** What the user should know of a breakpoint's condition that took too long. */
 data class ConditionNotice(
+	/** One statement's run of the condition: several threads can wait for the same breakpoint's. */
+	val runId: Long,
 	val breakpointId: Long,
 	/** 0 if the user turned the breakpoint off instead. */
 	val limitMs: Int,
@@ -41,9 +43,9 @@ class RunningCondition(
  * cannot be ended, such as a loop in C or a wait for a lock, still runs when the caller is told that it is stuck.
  */
 internal class ConditionRuns(
-	/** A condition has taken too long and may never end. Called once, on another thread. */
+	/** A condition has taken too long and may never end. Called once for a run, before the next statement can begin one. Must not wait. */
 	private val late: (breakpointId: Long, message: String) -> Unit,
-	/** It did not end soon after that or after [stop]; then told again once it has, on its own thread. */
+	/** It did not end soon after that or after [stop], and then, or if it took too long, that it has ended. In that order. Must not wait. */
 	private val notice: (ConditionNotice) -> Unit,
 	private val stuckAfterMs: Long = 500,
 ) {
@@ -79,18 +81,25 @@ internal class ConditionRuns(
 	 * @param limitMs 0 for none.
 	 * @param interrupt called on another thread to end it, perhaps several times, and never after this returns.
 	 * @throws ConditionTooSlowException if it took too long, however it ended.
+	 * @param wanted false if the breakpoint was turned off since it was read.
 	 * @throws ConditionStoppedException after [stop].
 	 */
 	fun run(
 		breakpointId: Long,
 		limitMs: Int,
 		onMainThread: Boolean,
+		wanted: () -> Boolean,
 		interrupt: (Long) -> Unit,
 		work: (Long) -> Boolean,
 	): Boolean {
 		val run = Run(ids.incrementAndGet(), breakpointId, limitMs, onMainThread, interrupt)
 		val wasInterrupted = run.thread.isInterrupted
 		runs[run.id] = run
+		// A stop before this line did not find it.
+		if (!wanted()) {
+			runs.remove(run.id)
+			throw ConditionStoppedException()
+		}
 		val timeout = if (limitMs > 0) timer.schedule({ end(run, Why.LATE) }, limitMs.toLong(), TimeUnit.MILLISECONDS) else null
 		val result = runCatching { work(run.id) }
 		val why =
@@ -100,7 +109,6 @@ internal class ConditionRuns(
 			}
 		timeout?.cancel(false)
 		runs.remove(run.id)
-		if (why == Why.STOPPED && run.told) notice(ConditionNotice(breakpointId, 0, run.thread.name, false))
 		if (why != null) {
 			LoopChecks.clear(run.thread)
 			// The app's next wait would end at once.
@@ -109,6 +117,11 @@ internal class ConditionRuns(
 				if (wasInterrupted) run.thread.interrupt()
 			}
 		}
+		// JavaScript has a limit of its own.
+		val slow = if (why == null) result.exceptionOrNull() as? ConditionTooSlowException else null
+		slow?.let { late(breakpointId, it.message!!) }
+		val endedLimitMs = if (why == Why.LATE) limitMs else slow?.limitMs ?: 0
+		if (endedLimitMs > 0 || run.told) notice(ConditionNotice(run.id, breakpointId, endedLimitMs, run.thread.name, false))
 		when (why) {
 			Why.LATE -> throw ConditionTooSlowException(limitMs)
 			Why.STOPPED -> throw ConditionStoppedException()
@@ -135,33 +148,33 @@ internal class ConditionRuns(
 		run: Run,
 		reason: Why,
 	) {
-		var first = false
-		var tell = false
 		synchronized(run) {
 			if (run.over) return
 			val now = System.nanoTime()
 			if (run.why == null) {
-				first = true
 				run.why = reason
 				run.stoppedNs = now
 				LoopChecks.stop(run.thread)
+				if (reason == Why.LATE) late(run.breakpointId, ConditionTooSlowException(run.limitMs).message!!)
 			} else if (!run.told && now - run.stoppedNs >= TimeUnit.MILLISECONDS.toNanos(stuckAfterMs)) {
 				run.told = true
-				tell = true
+				val limitMs = if (run.why == Why.LATE) run.limitMs else 0
+				notice(ConditionNotice(run.id, run.breakpointId, limitMs, run.thread.name, true, placeOf(run.thread.stackTrace)))
 			}
 			run.interrupt(run.id)
-			// Only then: an interrupt would close a file or connection that the app reads through a channel.
-			if (run.thread.state == Thread.State.WAITING || run.thread.state == Thread.State.TIMED_WAITING) {
+			if (waits(run.thread)) {
 				run.woken = true
 				run.thread.interrupt()
 			}
 		}
 		timer.schedule({ end(run, reason) }, RETRY_MS, TimeUnit.MILLISECONDS)
-		if (first && reason == Why.LATE) late(run.breakpointId, ConditionTooSlowException(run.limitMs).message!!)
-		if (tell) {
-			val limitMs = if (reason == Why.LATE) run.limitMs else 0
-			notice(ConditionNotice(run.breakpointId, limitMs, run.thread.name, true, placeOf(run.thread.stackTrace)))
-		}
+	}
+
+	/** Not one that works: an interrupt would close a file or connection that it uses through a channel. ART calls a pause for memory WAITING too. */
+	private fun waits(thread: Thread): Boolean {
+		if (thread.state != Thread.State.WAITING && thread.state != Thread.State.TIMED_WAITING) return false
+		val top = thread.stackTrace.firstOrNull()?.className ?: return false
+		return top == "java.lang.Object" || top == "java.lang.Thread" || top.endsWith(".Unsafe")
 	}
 
 	companion object {

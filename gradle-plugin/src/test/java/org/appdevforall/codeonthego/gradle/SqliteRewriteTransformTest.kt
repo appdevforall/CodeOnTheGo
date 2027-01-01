@@ -83,6 +83,68 @@ class SqliteRewriteTransformTest {
 			}.toList()
 	}
 
+	/** Real, empty classes: the dex builder reads them. */
+	private fun requery(dir: File): File {
+		val database =
+			JavaSource(
+				"io.requery.android.database.sqlite.SQLiteDatabase",
+				"package io.requery.android.database.sqlite; public class SQLiteDatabase {}",
+			)
+		val classes = Compiler.compile(listOf(database)).map { (name, bytes) -> "$name.class" to bytes }
+		return standIn(File(dir, "libs/requery.jar"), *classes.toTypedArray())
+	}
+
+	/** Every method with a loop calls the debugger, so without its classes the app's own unit tests would fail. */
+	@Test
+	fun `the app's unit tests have the debugger's classes, as they get checked ones`(
+		@TempDir dir: File,
+	) {
+		val checks =
+			JavaSource(
+				"org.appdevforall.sqlitedebugger.engine.LoopChecks",
+				"package org.appdevforall.sqlitedebugger.engine; public class LoopChecks { public static void check() {} }",
+			)
+		val debuggerAar = aar(File(dir, "sqlite-debugger-release.aar"), "org.appdevforall.sqlitedebugger", Compiler.compile(listOf(checks)))
+		val runtimeAar = aar(File(dir, "sqlite-rewrite-runtime-release.aar"), "org.appdevforall.sqliterewrite", emptyMap())
+		val project =
+			copySampleProject(
+				dir,
+				"""
+				android { compileSdk = 36 }
+				dependencies { implementation(files("${requery(dir).invariantSeparatorsPath}")) }
+				afterEvaluate {
+					tasks.register("printUnitTestClasses") {
+						val classpath = (tasks.getByName("testDemoDebugUnitTest") as Test).classpath
+						inputs.files(classpath)
+						doLast {
+							fun bytes(name: String) = classpath.files.filter { it.exists() }.firstNotNullOfOrNull { entry ->
+								(if (entry.isDirectory) fileTree(entry) else zipTree(entry)).files.find { it.path.endsWith(name) }?.readBytes()
+							}
+							println("CHECKED " + ("LoopChecks" in bytes("/x/Loops.class")!!.toString(Charsets.ISO_8859_1)))
+							println("DEBUGGER " + (bytes("/sqlitedebugger/engine/LoopChecks.class") != null))
+						}
+					}
+				}
+				""".trimIndent(),
+			)
+		File(project.toFile(), "app/src/main/java/x/Loops.java").apply {
+			parentFile.mkdirs()
+			writeText("package x; public class Loops { static int f(int n) { int s = 0; while (n-- > 0) s += n; return s; } }")
+		}
+		val result =
+			buildProject(
+				task = ":app:printUnitTestClasses",
+				projectDir = project,
+				configureArgs = {
+					it += "-P$PROPERTY_SQLITE_DEBUGGER_ENABLED=true"
+					it += "-P$PROPERTY_SQLITE_DEBUGGER_AAR=${debuggerAar.absolutePath}"
+					it += "-P$PROPERTY_SQLITE_REWRITE_RUNTIME_AAR=${runtimeAar.absolutePath}"
+				},
+			)
+		assertThat(result.output).contains("CHECKED true")
+		assertThat(result.output).contains("DEBUGGER true")
+	}
+
 	@Test
 	fun `AGP's transform rewrites a class of a local AAR to call requery with Object arrays`(
 		@TempDir dir: File,
@@ -137,21 +199,7 @@ class SqliteRewriteTransformTest {
 			)
 		val libAar = aar(File(dir, "libs/x.aar"), "x.lib", library)
 		val runtimeAar = aar(File(dir, "sqlite-rewrite-runtime-release.aar"), "org.appdevforall.sqliterewrite", helper)
-		// real, empty classes: the dex builder reads them
-		val requery =
-			standIn(
-				File(dir, "libs/requery.jar"),
-				*Compiler
-					.compile(
-						listOf(
-							JavaSource(
-								"io.requery.android.database.sqlite.SQLiteDatabase",
-								"package io.requery.android.database.sqlite; public class SQLiteDatabase {}",
-							),
-						),
-					).map { (name, bytes) -> "$name.class" to bytes }
-					.toTypedArray(),
-			)
+		val requery = requery(dir)
 		// the debugger goes into the debug variants with the rewrite, and AGP reads its manifest
 		val debuggerAar = aar(File(dir, "sqlite-debugger-release.aar"), "org.appdevforall.sqlitedebugger", emptyMap())
 		val project =
