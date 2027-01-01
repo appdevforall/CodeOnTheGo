@@ -45,7 +45,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
 ### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7225, ADFA-7302 and ADFA-7596)
 - **added — Apps stay awake while a plugin uses their database debugger** _(ADFA-7225)_
   Each `DebuggerEndpointService.getEndpoints()` call keeps the listed apps that are running from being frozen in the
-  background for about a minute. A plugin that calls it at least every 30 seconds needs no change.
+  background for two minutes. A plugin that calls it at least every 30 seconds needs no change.
 - **added — Read and edit keyboard shortcuts** _(ADFA-7596)_ **[verified]**
   `IdeKeymapService` exposes the keymap that `docs/keybindings.md` documents.
   `getBindableTargets()` lists the commands (with their arguments as `KeymapParameter`s) and the

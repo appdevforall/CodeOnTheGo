@@ -21,7 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 class AppKeepAlive(
 	private val scope: CoroutineScope,
 	private val system: System,
-	private val lease: Duration = 60.seconds,
+	// AI-Agent-MCP asks every 20 s, but waits up to 60 s more for a server that does not answer.
+	private val lease: Duration = 120.seconds,
 ) {
 	/** An app, and the port that its debugger listens on. */
 	data class App(
