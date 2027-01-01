@@ -61,7 +61,7 @@ class AppKeepAlive(
 	/** Lets go of every app. An app that is still needed is held again by its next [use]. Returns at once. */
 	fun letGo() {
 		synchronized(uses) {
-			// Ends the keeper, which closes its hold. Cancelled, not closed, so that it takes no use still waiting.
+			// Ends the keeper, which closes its hold. A use it has already received can hold the app for a moment more.
 			uses.values.forEach { it.cancel() }
 			uses.clear()
 		}
