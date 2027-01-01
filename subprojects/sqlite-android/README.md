@@ -81,7 +81,7 @@ Query results and what a transaction guarantees are the same. What can differ:
 
 To back up or copy a database:
 
-- Copy its files only while nothing can write to it or checkpoint it, or the copy can be corrupt or miss commits. Close every connection, in every process, and keep them closed until the copy is finished. If a `-wal` file is still there, copy it too.
+- Copy its files only while nothing can write to it or checkpoint it, or the copy can be corrupt or miss commits. Close every connection, in every process, and keep them closed until the copy is finished. If a `-wal` file is still there (or a `-journal` file, when WAL is off), copy it too: after a crash it can hold what SQLite needs to recover the database.
 - If the database has to stay open, run `VACUUM INTO 'path'` outside a transaction. It writes a consistent copy to a new file, with the commits that are still in the log, while other connections keep writing.
 
 `PRAGMA wal_checkpoint(TRUNCATE)` alone does not make an open database safe to copy: the next write starts a new log.
