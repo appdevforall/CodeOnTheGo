@@ -128,14 +128,14 @@
 		\n\nTo return to your work, tap slowly two times with three fingers. Try this now.</string>
 	<string name="practice_hide_game_picture">Picture of the puzzle game</string>
 
-	<!-- The page after the rehearsal. It shows the icon that the app has while hidden, with stealth_app_name below it: the
-		"Code Breaker" in these texts is that name. -->
+	<!-- The page after the rehearsal. It shows the icon that the app has while hidden, with stealth_app_name below it. Its
+		button is phone_gestures_done, or phone_gestures_next where the phone's own gestures need steps too. -->
 	<string name="stealth_icon_on">Instant Hide is on.</string>
 	<string name="stealth_icon_title">Remember this icon</string>
 	<string name="stealth_icon_text">While your work is hidden, the Code on the Go icon is gone. Look for this icon among all the
 		apps on your phone.
 		\n\nTo return to your work:
-		\n1. Tap the Code Breaker icon. The puzzle game opens.
+		\n1. Tap this icon. The puzzle game opens.
 		\n2. Tap slowly two times with three fingers.</string>
 
 	<!-- Said when the user leaves a rehearsal before its gestures were recognized: the feature is then off. A phone that
@@ -151,9 +151,8 @@
 		deleted. To use Instant Wipe, turn on the switch again and draw the circle in the rehearsal.</string>
 
 	<!-- The phone's own three-finger gestures. A phone that has them can take a three-finger touch away from the app, and
-		then each of them hides the IDE too. First the warning on the Security page, with its button (row_open), and the message
-		after the rehearsal; its title and button are short, so they fit at the largest font size. %1$s is a phone maker's name,
-		not translated. -->
+		then each of them hides the IDE too. First the warning on the Security page, with its button (row_open). %1$s is a phone
+		maker's name, not translated. -->
 	<string name="phone_gestures_title">The phone\'s three-finger gestures</string>
 	<string name="phone_gestures_row_takes">This phone uses three-finger gestures, such as a screenshot or split screen. Each of
 		these gestures can also trigger Instant Hide, and unsaved changes will be lost.
@@ -168,13 +167,6 @@
 	<string name="phone_gestures_row_leaves">At the last test, this phone had no three-finger gestures that can trigger Instant
 		Hide. If you turn on a three-finger gesture in the phone\'s settings, test this phone again.</string>
 	<string name="phone_gestures_row_open_again">Tap here to test again</string>
-
-	<string name="phone_gestures_found_title">One more step</string>
-	<string name="phone_gestures_found_message">Instant Hide is on. The rehearsal showed that this phone has three-finger gestures,
-		such as a screenshot or split screen. Each of these gestures can also trigger Instant Hide, and unsaved changes will be
-		lost. In the puzzle game, one of these gestures made twice can return to the IDE.
-		\n\nTurn off these gestures in the phone\'s settings.</string>
-	<string name="phone_gestures_show_how">Show how</string>
 
 	<!-- The pages that a tap on that warning opens. Each asks for one thing. The first page starts with one of the first
 		two texts, with its bold part in red, and goes on with phone_gestures_problem. -->
@@ -268,7 +260,8 @@
 	<string name="gesture_success">Gesture recognized!</string>
 	<string name="gesture_success_with_check">✔ %1$s</string>
 
-	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
+	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest,
+		and the texts of Instant Hide and Instant Wipe above name the game by it. -->
 	<string name="stealth_app_name">Code Breaker</string>
 	<string name="cryptogram_title">Code Breaker - Cryptogram</string>
 	<string name="cryptogram_instructions">Each blue letter represents an encrypted code. Replace each cipher letter with your guess. Your

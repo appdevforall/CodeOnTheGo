@@ -17,7 +17,6 @@
 
 package org.appdevforall.codeonthego.security
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -44,7 +43,8 @@ import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Tells the user what this phone's own three-finger gestures do to Instant Hide, tests whether this phone has the
- * problem, and says how to turn the gestures off (ADFA-6510). Opened from the Security page.
+ * problem, and says how to turn the gestures off (ADFA-6510). Opened from the Security page, and after a rehearsal that
+ * found the problem.
  *
  * Each page asks for one thing, and each trip to the phone's settings is a page of its own: the settings cover the
  * app, so the user must remember the steps. Back from there, the app reads the switches and says whether the step
@@ -105,15 +105,7 @@ class PhoneGesturesActivity :
 		show()
 	}
 
-	private fun firstPage(): Int =
-		when {
-			// The message that led here has explained the problem.
-			intent.getBooleanExtra(STEPS, false) -> 0
-
-			PhoneGestures.status(this) == PhoneGestures.Status.LEAVES -> TEST
-
-			else -> INTRO
-		}
+	private fun firstPage(): Int = if (PhoneGestures.status(this) == PhoneGestures.Status.LEAVES) TEST else INTRO
 
 	private fun open(next: Int) {
 		pages.add(next)
@@ -345,12 +337,8 @@ class PhoneGesturesActivity :
 		private const val TEST = -2
 		private const val SEARCH = -3
 
-		private const val STEPS = "steps"
 		private const val PAGES = "pages"
 		private const val TRIP = "trip"
 		private const val OUTCOME = "outcome"
-
-		/** Opens the first step at once, for a phone that is known to have the problem. */
-		fun stepsIntent(context: Context): Intent = Intent(context, PhoneGesturesActivity::class.java).putExtra(STEPS, true)
 	}
 }

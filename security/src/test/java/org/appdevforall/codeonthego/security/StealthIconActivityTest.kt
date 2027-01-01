@@ -17,24 +17,45 @@
 
 package org.appdevforall.codeonthego.security
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.view.View
+import android.widget.Button
 import android.widget.ImageView
 import androidx.core.view.isVisible
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /** The page that shows the icon to look for while the IDE is hidden (ADFA-6510). */
 @RunWith(RobolectricTestRunner::class)
 class StealthIconActivityTest {
 	private val context: Context = RuntimeEnvironment.getApplication()
+
+	@Before
+	fun mount() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden = false
+				override var threeFingerTap = SecurityPreferences.TAP_NOT_SEEN
+
+				override fun neutralized(context: Context) = false
+			}
+	}
+
+	@After
+	fun unmount() {
+		InstantHide.state = PreferencesHideState
+	}
 
 	private fun icon() =
 		Robolectric
@@ -69,12 +90,29 @@ class StealthIconActivityTest {
 	}
 
 	@Test
-	fun `an icon that cannot be read leaves no gap, and Done leaves the page`() {
-		check(runCatching { context.packageManager.getActivityInfo(ComponentName(context, "none"), 0) }.isFailure)
-		val page = Robolectric.buildActivity(StealthIconActivity::class.java).setup().get()
-		assertThat(page.findViewById<View>(R.id.icon).isVisible).isFalse()
+	fun `an icon that cannot be read leaves no gap`() {
+		check(LauncherAliasManager.stealthIcon(context) == 0)
+		assertThat(icon().isVisible).isFalse()
+	}
 
-		page.findViewById<View>(R.id.done).performClick()
-		assertThat(page.isFinishing).isTrue()
+	@Test
+	fun `the button ends the page, and goes on to the phone's own gestures when the rehearsal saw them`() {
+		for (taken in listOf(false, true)) {
+			PhoneGestures.record(taken)
+			val page =
+				Robolectric
+					.buildActivity(StealthIconActivity::class.java)
+					.setup()
+					.recreate()
+					.get()
+			val button = page.findViewById<Button>(R.id.done)
+			val label = if (taken) ResR.string.phone_gestures_next else ResR.string.phone_gestures_done
+			assertThat(button.text).isEqualTo(context.getString(label))
+
+			button.performClick()
+			assertThat(page.isFinishing).isTrue()
+			val next = shadowOf(page).nextStartedActivity?.component?.className
+			assertThat(next).isEqualTo(if (taken) PhoneGesturesActivity::class.java.name else null)
+		}
 	}
 }

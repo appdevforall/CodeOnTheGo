@@ -19,7 +19,6 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
 import android.text.Spanned
@@ -104,12 +103,18 @@ class PhoneGesturesTest {
 		shadowOf(Looper.getMainLooper()).idle()
 	}
 
-	private fun controller(intent: Intent? = null) = Robolectric.buildActivity(PhoneGesturesActivity::class.java, intent).setup()
+	private fun controller() = Robolectric.buildActivity(PhoneGesturesActivity::class.java).setup()
 
 	private fun page() = controller().get()
 
-	/** The page of the first step, where the message after the rehearsal leads. */
-	private fun steps() = controller(PhoneGesturesActivity.stepsIntent(context))
+	/** The page of the first step, as after a rehearsal in which the phone took the tap. */
+	private fun steps(): ActivityController<PhoneGesturesActivity> {
+		PhoneGestures.record(took = true)
+		return controller().also {
+			it.get().press(R.id.primary)
+			state.threeFingerTap = SecurityPreferences.TAP_NOT_SEEN
+		}
+	}
 
 	private fun Activity.text(id: Int): String? = findViewById<TextView>(id).takeIf { it.isVisible }?.text?.toString()
 

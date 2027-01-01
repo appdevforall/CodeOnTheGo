@@ -382,17 +382,6 @@ private fun showRehearsalUnfinished(
 		.show()
 }
 
-/** Says, once Instant Hide is on, that the rehearsal saw this phone take the tap for a gesture of its own. */
-private fun showPhoneGesturesFound(context: Context) {
-	MaterialAlertDialogBuilder(context)
-		.setTitle(R.string.phone_gestures_found_title)
-		.setMessage(R.string.phone_gestures_found_message)
-		.setPositiveButton(R.string.phone_gestures_show_how) { _, _ ->
-			context.startActivity(PhoneGesturesActivity.stepsIntent(context))
-		}.setNegativeButton(android.R.string.ok, null)
-		.show()
-}
-
 @Parcelize
 class InstantHide(
 	override val key: String = SecurityPreferences.INSTANT_HIDE,
@@ -407,8 +396,6 @@ class InstantHide(
 				if (finished) {
 					setArmed(context, true)
 					pref.isChecked = true
-					// Waits below the page with the icon.
-					if (PhoneGestures.tookLastTap) showPhoneGesturesFound(context)
 					context.startActivity(Intent(context, StealthIconActivity::class.java))
 				} else {
 					// Another Settings window can have turned it on meanwhile.

@@ -17,11 +17,13 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.content.Intent
 import android.os.Bundle
-import android.view.View
+import android.widget.Button
 import android.widget.ImageView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Shows the icon and the name that this phone gives the IDE while it is hidden, so that the user finds the way back
@@ -36,6 +38,14 @@ class StealthIconActivity : AppCompatActivity() {
 			isVisible = icon != 0
 			setImageResource(icon)
 		}
-		findViewById<View>(R.id.done).setOnClickListener { finish() }
+		// The rehearsal saw this phone take the tap for a gesture of its own, which can hide the IDE too.
+		val goesOn = PhoneGestures.tookLastTap
+		findViewById<Button>(R.id.done).apply {
+			setText(if (goesOn) ResR.string.phone_gestures_next else ResR.string.phone_gestures_done)
+			setOnClickListener {
+				if (goesOn) startActivity(Intent(context, PhoneGesturesActivity::class.java))
+				finish()
+			}
+		}
 	}
 }

@@ -127,26 +127,6 @@ class SecuritySwitchesTest {
 	}
 
 	@Test
-	fun `a rehearsal on a phone that takes three-finger touches turns Instant Hide on, and says what else hides`() {
-		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
-		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_TAKEN
-		turnOn(InstantHide().onCreateView(context))
-
-		endRehearsal(Activity.RESULT_OK)
-
-		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
-		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.phone_gestures_found_message))
-		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(StealthIconActivity::class.java.name)
-
-		// It has explained the problem, so its button leads to the first step.
-		(ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-		shadowOf(Looper.getMainLooper()).idle()
-		val opened = shadowOf(screen).nextStartedActivity
-		assertThat(opened.filterEquals(PhoneGesturesActivity.stepsIntent(context))).isTrue()
-		assertThat(opened.extras?.keySet()).isEqualTo(PhoneGesturesActivity.stepsIntent(context).extras?.keySet())
-	}
-
-	@Test
 	fun `the row about the phone's gestures says what the last check found, and opens the page`() {
 		val row = PhoneGesturesNotice(1).onCreateView(context)
 		row.onAttached()
