@@ -158,9 +158,9 @@
 		these gestures can also trigger Instant Hide, and unsaved changes will be lost.
 		\n\nTurn off these gestures in the phone\'s settings.</string>
 	<string name="phone_gestures_row_open_steps">Tap here to see how</string>
-	<string name="phone_gestures_row_may">Some %1$s phones use three-finger gestures, such as a screenshot or split screen. Each of
+	<string name="phone_gestures_row_may">Your %1$s phone may use three-finger gestures, such as a screenshot or split screen. Each of
 		these gestures can also trigger Instant Hide, and unsaved changes will be lost.</string>
-	<string name="phone_gestures_row_unknown">Some phones use three-finger gestures, such as a screenshot or split screen. Each of
+	<string name="phone_gestures_row_unknown">Your phone may use three-finger gestures, such as a screenshot or split screen. Each of
 		these gestures can also trigger Instant Hide, and unsaved changes will be lost. We found this problem on OPPO and OnePlus
 		phones. Phones made by Honor, Huawei, Motorola, realme, vivo and Xiaomi can have the same problem.</string>
 	<string name="phone_gestures_row_open_test">Tap here to test this phone</string>
