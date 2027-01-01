@@ -13,10 +13,14 @@ const val JAVA_STRATUM = "Java"
 /** The compiler's placeholder file for generated code, which belongs to no call site. */
 private val FAKE_SOURCE_NAME = SourceMapper.FAKE_FILE_NAME
 
+/**
+ * Whether this type was compiled from Kotlin, by the name of its source file. The Kotlin stratum
+ * can't tell: the compiler writes it only into a class that has inlined code.
+ */
 val ReferenceType.isKotlinType: Boolean
 	get() =
 		try {
-			availableStrata().contains(KOTLIN_STRATA_NAME)
+			isKotlinSource(sourceName())
 		} catch (err: AbsentInformationException) {
 			false
 		} catch (err: ObjectCollectedException) {
