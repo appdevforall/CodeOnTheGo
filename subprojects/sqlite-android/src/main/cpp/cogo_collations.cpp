@@ -33,7 +33,7 @@ int compare(void* data, int bytes1, const void* text1, int bytes2, const void* t
 	jstring string2 = string1 ? env->NewString(static_cast<const jchar*>(text2), bytes2 / 2) : NULL;
 	int order = string2 ? env->CallIntMethod(collation->collator, collation->compare, string1, string2) : 0;
 	if (env->ExceptionCheck()) {
-		// Out of memory. A collation can't report an error, and a wrong answer could put a row in the
+		// Out of memory or stack. A collation can't report an error, and a wrong answer could put a row in the
 		// wrong place in an index. SQLite rolls the unfinished transaction back at the next open.
 		env->ExceptionDescribe();
 		env->FatalError("java.text.Collator failed during an SQLite comparison");
