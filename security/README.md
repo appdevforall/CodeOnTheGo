@@ -370,7 +370,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   The second half of the Instant Hide rehearsal, the way back, is practiced on a picture of the game
   (`puzzle_game.webp`, one for light and one for dark). Once Instant Hide is on, `StealthIconActivity` shows the icon
   and the name to look for, of this phone's stealth alias: while hidden, only the user's memory has the way back.
-  After a change to the game's screen, take the two pictures again.
+  After a change to the game's screen, take the two pictures again. The home screens of an OPPO CPH2471, a moto g 5G
+  (2024) and a Samsung SM-G781U put the stealth icon where the real one was, and the real one back there after the exit.
 - **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger
   lands, each of them hides too. A row on the Security page says what is known about this phone, in this order: what
   the last rehearsed or checked three-finger tap showed (did it end in a cancel?), whether a maker's own setting says

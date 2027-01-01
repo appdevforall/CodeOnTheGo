@@ -66,7 +66,7 @@
 		&lt;b&gt;&lt;i&gt;immediately&lt;/i&gt;&lt;/b&gt; deletes all your projects and everything the app
 		keeps, including the terminal\'s files, SSH keys, and Git logins and settings. &lt;i&gt;There is no
 		confirmation and no undo.&lt;/i&gt; The phone\'s app settings still show the name &lt;b&gt;Code on the
-		Go&lt;/b&gt;, so a competent investigator can find the app. This is the best we can do for you. Good
+		Go&lt;/b&gt;. This means a competent investigator can still find the app. This is the best we can do for you. Good
 		luck!
 		\n\nThe app then stays a puzzle game, \"Code Breaker\".
 		\n\nTo use the IDE again, uninstall and reinstall Code on the Go. Restore your work from a backup copy
@@ -132,8 +132,8 @@
 		button is phone_gestures_done, or phone_gestures_next where the phone's own gestures need steps too. -->
 	<string name="stealth_icon_on">Instant Hide is on.</string>
 	<string name="stealth_icon_title">Remember this icon</string>
-	<string name="stealth_icon_text">While your work is hidden, the Code on the Go icon is gone. Look for this icon among all the
-		apps on your phone.
+	<string name="stealth_icon_text">While your work is hidden, this icon replaces the Code on the Go icon, in the same place. If you
+		do not see this icon there, look in the list of all your apps.
 		\n\nTo return to your work:
 		\n1. Tap this icon. The puzzle game opens.
 		\n2. Tap slowly two times with three fingers.</string>
