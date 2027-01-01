@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -131,6 +132,7 @@ class StrandedCountdownTest {
 		window.show(29)
 
 		assertThat(views(after).single().textSize).isGreaterThan(normal * 1.5f)
+		assertThat(views(after).single().layoutParams.width).isEqualTo(ViewGroup.LayoutParams.MATCH_PARENT)
 	}
 
 	@Test

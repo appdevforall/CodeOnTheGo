@@ -27,7 +27,8 @@ internal class MessageWindow(
 	private val params =
 		WindowManager
 			.LayoutParams(
-				WindowManager.LayoutParams.WRAP_CONTENT,
+				// WRAP_CONTENT would make it 320 dp wide at most, too narrow for large text when the screen is low.
+				WindowManager.LayoutParams.MATCH_PARENT,
 				WindowManager.LayoutParams.WRAP_CONTENT,
 				WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
 				WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
