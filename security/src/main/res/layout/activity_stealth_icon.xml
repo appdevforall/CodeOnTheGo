@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:fillViewport="true">
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="vertical"
+		android:paddingHorizontal="16dp"
+		android:paddingVertical="24dp">
+
+		<TextView
+			style="@style/PhoneGesturesText"
+			android:text="@string/stealth_icon_on"
+			android:textColor="@color/success_green"
+			android:textStyle="bold" />
+
+		<TextView
+			style="@style/PhoneGesturesTitle"
+			android:text="@string/stealth_icon_title" />
+
+		<ImageView
+			android:id="@+id/icon"
+			android:layout_width="96dp"
+			android:layout_height="96dp"
+			android:layout_gravity="center_horizontal"
+			android:layout_marginTop="24dp"
+			android:importantForAccessibility="no" />
+
+		<TextView
+			style="@style/PhoneGesturesText"
+			android:gravity="center"
+			android:text="@string/stealth_app_name" />
+
+		<TextView
+			style="@style/PhoneGesturesText"
+			android:layout_marginTop="24dp"
+			android:lineSpacingMultiplier="1.15"
+			android:text="@string/stealth_icon_text" />
+
+		<com.google.android.material.button.MaterialButton
+			android:id="@+id/done"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="16dp"
+			android:text="@string/phone_gestures_done" />
+	</LinearLayout>
+</ScrollView>

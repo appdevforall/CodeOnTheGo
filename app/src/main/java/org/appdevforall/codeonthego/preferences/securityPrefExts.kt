@@ -47,6 +47,7 @@ import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.PhoneGestures
 import org.appdevforall.codeonthego.security.PhoneGesturesActivity
+import org.appdevforall.codeonthego.security.StealthIconActivity
 import org.appdevforall.codeonthego.security.WipePracticeActivity
 import org.appdevforall.codeonthego.security.WiperLink
 import kotlinx.parcelize.Parcelize
@@ -406,7 +407,9 @@ class InstantHide(
 				if (finished) {
 					setArmed(context, true)
 					pref.isChecked = true
+					// Waits below the page with the icon.
 					if (PhoneGestures.tookLastTap) showPhoneGesturesFound(context)
+					context.startActivity(Intent(context, StealthIconActivity::class.java))
 				} else {
 					// Another Settings window can have turned it on meanwhile.
 					pref.isChecked = SecurityPreferences.instantHideEnabled

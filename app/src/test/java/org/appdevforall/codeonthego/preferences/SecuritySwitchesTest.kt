@@ -28,6 +28,7 @@ import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.PhoneGesturesActivity
+import org.appdevforall.codeonthego.security.StealthIconActivity
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -122,6 +123,7 @@ class SecuritySwitchesTest {
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(switch.isChecked).isTrue()
 		assertThat(ShadowDialog.getLatestDialog()).isNull()
+		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(StealthIconActivity::class.java.name)
 	}
 
 	@Test
@@ -134,6 +136,7 @@ class SecuritySwitchesTest {
 
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.phone_gestures_found_message))
+		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(StealthIconActivity::class.java.name)
 
 		// It has explained the problem, so its button leads to the first step.
 		(ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
@@ -230,6 +233,8 @@ class SecuritySwitchesTest {
 		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
 		assertThat(switch.isChecked).isFalse()
 		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.instant_hide_unfinished_message))
+		// The last screen opened is still the rehearsal, not the icon to look for.
+		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(HidePracticeActivity::class.java.name)
 	}
 
 	@Test

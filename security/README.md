@@ -367,6 +367,10 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   hides or wipes. The feature turns on only when the rehearsal is finished (`Rehearsal`, in `:app`), so nothing
   that turning it on does (telemetry, clones, the offer to delete outside projects) happens before. A user who
   leaves the rehearsal finds the switch off, and Settings says why; one whose app is killed there finds it off.
+  The second half of the Instant Hide rehearsal, the way back, is practiced on a picture of the game
+  (`puzzle_game.webp`, one for light and one for dark). Once Instant Hide is on, `StealthIconActivity` shows the icon
+  and the name to look for, of this phone's stealth alias: while hidden, only the user's memory has the way back.
+  After a change to the game's screen, take the two pictures again.
 - **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger
   lands, each of them hides too. A row on the Security page says what is known about this phone, in this order: what
   the last rehearsed or checked three-finger tap showed (did it end in a cancel?), whether a maker's own setting says
@@ -536,6 +540,7 @@ and to close it first with Back, or turn the phone face down to hide (`DialogsWa
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `PhoneGestures.kt` | What is known about this phone's own three-finger gestures: makers, settings, last tap (unit-tested). |
 | `PhoneGesturesActivity.kt` | The pages that test this phone for them and show how to turn them off (unit-tested). |
+| `StealthIconActivity.kt` | Shows the icon to look for while hidden, once Instant Hide is turned on (unit-tested). |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
 | `SecurityController.kt` | One activity's three-finger tap, wipe circle and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
@@ -574,6 +579,9 @@ are also Views under this exception: they do custom `Canvas` finger-trail render
 `MotionEvent`s to the **same** `GestureDetectorHelper` detectors as the real triggers, so the rehearsal
 exercises the production recognition exactly. Rebuilding them on Compose's higher-level gesture APIs
 would fork that recognition; it is a possible future change, not a goal here.
+
+`PhoneGesturesActivity` and `StealthIconActivity` are Views for the same reasons: the first feeds raw `MotionEvent`s to
+the same detector, the second is one page of text with a button, and nothing else in this module needs Compose.
 
 ## REVIEW.md exception (`android.util.Log`, not SLF4J)
 

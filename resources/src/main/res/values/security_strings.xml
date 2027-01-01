@@ -15,7 +15,7 @@
 		\n- turn the screen off
 		\n- turn the phone face down
 		\n\nOpen files will be closed and &lt;i&gt;unsaved changes will be lost&lt;/i&gt;.
-		\n\nTo return to the IDE, open the puzzle game and do two slow three-finger taps.
+		\n\nTo return to the IDE, open the puzzle game \"Code Breaker\" and do two slow three-finger taps.
 		\n\nTap the switch to the right to enable Instant Hide. You will be asked to rehearse the gestures.</string>
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">&lt;b&gt;&lt;i&gt;Permanently
@@ -68,7 +68,7 @@
 		confirmation and no undo.&lt;/i&gt; The phone\'s app settings still show the name &lt;b&gt;Code on the
 		Go&lt;/b&gt;, so a competent investigator can find the app. This is the best we can do for you. Good
 		luck!
-		\n\nThe app then stays a puzzle game.
+		\n\nThe app then stays a puzzle game, \"Code Breaker\".
 		\n\nTo use the IDE again, uninstall and reinstall Code on the Go. Restore your work from a backup copy
 		or recreate your work from scratch.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
@@ -120,9 +120,23 @@
 		copy.</string>
 
 	<!-- Safe gesture rehearsal shown before Instant Hide turns on; nothing is actually hidden. -->
-	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>
-	<string name="practice_hide_exit_instructions">Now the exit gesture: two three-finger taps in a row (a slow double tap) returns to the
-		IDE.</string>
+	<string name="practice_hide_instructions">Practice Instant Hide.
+		\n\nTo hide your work, tap the screen with three fingers at the same time.</string>
+	<!-- The second half of the rehearsal, above a picture of the puzzle game. Both must fit on the screen at the largest
+		font size, so the text is short. -->
+	<string name="practice_hide_exit_instructions">While your work is hidden, you see this puzzle game.
+		\n\nTo return to your work, tap slowly two times with three fingers. Try this now.</string>
+	<string name="practice_hide_game_picture">Picture of the puzzle game</string>
+
+	<!-- The page after the rehearsal. It shows the icon that the app has while hidden, with stealth_app_name below it: the
+		"Code Breaker" in these texts is that name. -->
+	<string name="stealth_icon_on">Instant Hide is on.</string>
+	<string name="stealth_icon_title">Remember this icon</string>
+	<string name="stealth_icon_text">While your work is hidden, the Code on the Go icon is gone. Look for this icon among all the
+		apps on your phone.
+		\n\nTo return to your work:
+		\n1. Tap the Code Breaker icon. The puzzle game opens.
+		\n2. Tap slowly two times with three fingers.</string>
 
 	<!-- Said when the user leaves a rehearsal before its gestures were recognized: the feature is then off. A phone that
 		keeps the third finger for itself never lets the taps reach the app. -->

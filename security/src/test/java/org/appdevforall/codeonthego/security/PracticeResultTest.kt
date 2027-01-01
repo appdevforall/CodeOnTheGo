@@ -16,6 +16,7 @@ import org.robolectric.annotation.Config
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /** What a rehearsal answers Settings, which turns the feature on only for RESULT_OK. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,6 +50,28 @@ class PracticeResultTest {
 		screen.tap(5_800)
 		idle()
 		assertThat(screen.result()).isEqualTo(Activity.RESULT_OK)
+	}
+
+	@Test
+	fun `the way back is practiced on a picture of the game, which shows only then`() {
+		val screen = Robolectric.buildActivity(HidePracticeActivity::class.java).setup().get()
+		val game = {
+			val views = arrayListOf<View>()
+			val text = screen.getString(ResR.string.practice_hide_game_picture)
+			screen.window.decorView.findViewsWithText(views, text, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+			// Finds only what is visible.
+			views.isNotEmpty()
+		}
+		assertThat(game()).isFalse()
+
+		screen.tap(1_000)
+		shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+		assertThat(game()).isTrue()
+
+		// "Gesture recognized!" would be hard to read on it.
+		screen.tap(5_000)
+		screen.tap(5_800)
+		assertThat(game()).isFalse()
 	}
 
 	@Test
