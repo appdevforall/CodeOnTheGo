@@ -81,8 +81,10 @@ Query results and what a transaction guarantees are the same. What can differ:
 
 To back up or copy a database:
 
-- Copy its files only while nothing can write to it or checkpoint it, or the copy can be corrupt or miss commits. Close every connection, in every process, and keep them closed until the copy is finished. If a `-wal` file is still there (or a `-journal` file, when WAL is off), copy it too: after a crash it can hold what SQLite needs to recover the database.
-- If the database has to stay open, run `VACUUM INTO 'path'` outside a transaction. It writes a consistent copy to a new file, with the commits that are still in the log, while other connections keep writing.
+- Copy its files only while nothing can write to it or checkpoint it, or the copy can be corrupt or miss commits. Close every connection, in every process, and keep them closed until the copy is finished. If a `-wal` file is still there (or a `-journal` file, when WAL is off), copy it too, under the copy's name plus the same suffix: after a crash it can hold what SQLite needs to recover the database.
+- If the database has to stay open, run `VACUUM INTO 'path'` with `execSQL`, outside a transaction and off the main thread. It writes a consistent copy, with the commits that are still in the log. The file must not exist yet; if the command is interrupted, delete what it wrote. While it runs:
+  - Writes through the same `SQLiteDatabase` wait until it finishes. When WAL is off, reads through it wait too.
+  - Another connection (a second `SQLiteDatabase`, or another process) can keep writing in WAL mode. When WAL is off, its commits wait, and fail with "database is locked" after 2.5 seconds.
 
 `PRAGMA wal_checkpoint(TRUNCATE)` alone does not make an open database safe to copy: the next write starts a new log.
 
