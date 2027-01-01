@@ -89,11 +89,11 @@ any IDE screen since the app started, for a screen that tracks three or four poi
 Some phones have three-finger gestures of their own, such as a screenshot swipe or split screen, and take the touch
 away from the app as the third finger lands (seen on an OPPO CPH2471, ColorOS). The app gets a cancel and never sees
 the fingers lift, so the detector counts that cancel as the tap: hide, exit and the rehearsal work with the phone's
-gestures on. It counts only while all three fingers are still down within 8 dp of where they landed, so a phone that waits
-for the swipe before it takes the touch does not hide by it (an itel A667L takes it 10 dp into the swipe). The price is
-that on a phone that takes the touch at once (the OPPO, and a OnePlus 6T with its three-finger screenshot on), the
-phone's own three-finger gesture, made over the IDE, hides too, and made twice in a row over the game, exits. A palm
-that the phone rejects while three parts of it rest on the screen hides as well.
+gestures on. It counts only while all three fingers are still down within 8 dp of where they landed, so a phone that takes
+the touch only once a finger has moved farther than that does not hide by its own swipe (an itel A667L takes the touch
+10 dp into the swipe). The price is that on a phone that takes the touch at once (the OPPO, and a OnePlus 6T with its
+three-finger screenshot on), the phone's own three-finger gesture, made over the IDE, hides too, and made twice in a row
+over the game, exits. A palm that the phone rejects while three parts of it rest on the screen hides as well.
 A phone could also keep the third finger from the app altogether. No API tells, so Instant Hide turns on only once the
 user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
@@ -371,6 +371,7 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   (`puzzle_game.webp`, one for light and one for dark). Once Instant Hide is on, `StealthIconActivity` shows the icon
   and the name to look for, of this phone's stealth alias: while hidden, only the user's memory has the way back.
   That page is `InstantHide.GesturesExempt` too: a user may try the taps there, and a hide would lose unsaved changes.
+  As on the Security page, nothing hides or wipes until the user leaves the page.
   After a change to the game's screen, take the two pictures again. The home screens of an OPPO CPH2471, a moto g 5G
   (2024) and a Samsung SM-G781U put the stealth icon where the real one was, and the real one back there after the exit.
 - **The phone's own three-finger gestures** (`PhoneGestures`): on a phone that takes the touch as the third finger

@@ -21,6 +21,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -32,6 +33,8 @@ import org.appdevforall.codeonthego.resources.R as ResR
  * can't tell the two apart, so such a gesture hides the IDE too and the user must turn it off.
  */
 object PhoneGestures {
+	private const val TAG = "PhoneGestures"
+
 	enum class Status {
 		/** This phone takes the touch away: a three-finger tap here showed it, or its switch is on. */
 		TAKES,
@@ -155,9 +158,14 @@ object PhoneGestures {
 	 */
 	internal fun record(took: Boolean) {
 		runCatching { InstantHide.state.threeFingerTap = if (took) SecurityPreferences.TAP_TAKEN else SecurityPreferences.TAP_LEFT }
+			.onFailure { e -> Log.w(TAG, "Failed to keep what the three-finger tap showed", e) }
 	}
 
-	private val lastTap: Int get() = runCatching { InstantHide.state.threeFingerTap }.getOrDefault(SecurityPreferences.TAP_NOT_SEEN)
+	private val lastTap: Int
+		get() =
+			runCatching { InstantHide.state.threeFingerTap }
+				.onFailure { e -> Log.w(TAG, "Failed to read what the last three-finger tap showed", e) }
+				.getOrDefault(SecurityPreferences.TAP_NOT_SEEN)
 
 	/** Whether this phone took the last rehearsed or checked tap away. */
 	val tookLastTap: Boolean get() = lastTap == SecurityPreferences.TAP_TAKEN

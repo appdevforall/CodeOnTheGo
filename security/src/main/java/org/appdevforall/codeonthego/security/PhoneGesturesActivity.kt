@@ -25,6 +25,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
@@ -257,7 +258,9 @@ class PhoneGesturesActivity :
 		showWayBack(true)
 		button(R.id.primary, ResR.string.phone_gestures_open_settings) {
 			// Shown when the user comes back.
-			if (runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }.isSuccess) trip = Trip.BACK
+			runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+				.onSuccess { trip = Trip.BACK }
+				.onFailure { e -> Log.w(TAG, "Failed to open the phone's settings", e) }
 		}
 		if (trip == Trip.NOT_YET) return
 		if (search) {
@@ -366,6 +369,8 @@ class PhoneGesturesActivity :
 	}
 
 	companion object {
+		private const val TAG = "PhoneGesturesActivity"
+
 		private const val INTRO = -1
 		private const val TEST = -2
 		private const val SEARCH = -3
