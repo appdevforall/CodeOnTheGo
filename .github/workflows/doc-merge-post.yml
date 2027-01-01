@@ -1,0 +1,88 @@
+name: Doc merge post
+
+# On every push to stage, posts to #documentation-request how the change alters what users
+# see, with its Jira tickets, new strings and new tooltip tags (ADFA-7285,
+# docs/process/doc-alerts.md). A push with none of these posts nothing. The logic is
+# `doc_alerts.py merge-post`.
+#
+# A pull request that changes this pipeline runs the unit tests, then a dry run on a fixed
+# merge that adds strings and tooltip tags (a63d9c5a38, ADFA-3517): counts of the facts and
+# the payload's size go to the log and the job summary, and nothing is posted. The log is
+# public, so it holds no Jira text and no text from Claude.
+
+on:
+  push:
+    branches: [ stage ]
+  pull_request:
+    paths:
+      - .github/workflows/doc-ticket-review.yml
+      - .github/workflows/doc-merge-post.yml
+      - scripts/doc_alerts.py
+      - scripts/test_doc_alerts.py
+      - docs/doc-alerts/*.md
+
+permissions:
+  contents: read
+  # Reads the pull request's branch name for its Jira key.
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  post:
+    # Secrets do not reach pull requests from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Pre-flight checks
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          failed=0
+          # Pull request dry runs never post, so they do not get the webhook.
+          names="ANTHROPIC_API_KEY JIRA_EMAIL JIRA_API_TOKEN"
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || names="$names SLACK_WEBHOOK_URL"
+          for name in $names; do
+            [ -n "${!name}" ] || { echo "::error::$name is empty: check the repository secret behind it."; failed=1; }
+          done
+          exit "$failed"
+
+      # All commits but no trees or files (about 10 MB, not the 1 GB repository): git log
+      # reads the range, and git diff fetches only the trees and files it compares.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: |
+            scripts
+            docs/doc-alerts
+
+      # Install the newest uv whose checksum is bundled in this pinned setup-uv commit, and check
+      # the download against that checksum, not against one from the same source as the download.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+
+      - name: Run the unit tests
+        if: github.event_name == 'pull_request'
+        run: uv run scripts/test_doc_alerts.py
+
+      - name: Post the merge
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          DOC_ALERTS_DRY_RUN: ${{ github.event_name == 'pull_request' && '1' || '' }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'a63d9c5a38^' || github.event.before }}
+          HEAD_REF: ${{ github.event_name == 'pull_request' && 'a63d9c5a38' || github.event.after }}
+        run: uv run scripts/doc_alerts.py merge-post --base "$BASE_REF" --head "$HEAD_REF"

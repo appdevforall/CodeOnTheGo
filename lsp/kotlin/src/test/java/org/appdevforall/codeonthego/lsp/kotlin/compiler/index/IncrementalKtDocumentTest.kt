@@ -44,6 +44,31 @@ class IncrementalKtDocumentTest : KtLspTest() {
 		assertThat(doc.appliedVersion).isEqualTo(2)
 	}
 
+	private fun withStatementsAdded(count: Int) =
+		oldText.replace("val x = 1\n", "val x = 1\n" + (1..count).joinToString("") { "    println($it)\n" })
+
+	@Test
+	fun `adding 10 statements at once returns InBlock`() {
+		val doc = document()
+		val newText = withStatementsAdded(10)
+
+		val outcome = doc.applyUnderWrite(newText, 2)
+
+		assertThat(outcome).isInstanceOf(ReparseOutcome.InBlock::class.java)
+		assertThat(doc.ktFile.treeMatches(newText)).isTrue()
+	}
+
+	@Test
+	fun `adding 11 statements at once detaches the block and returns WholeFile`() {
+		val doc = document()
+		val newText = withStatementsAdded(11)
+
+		val outcome = doc.applyUnderWrite(newText, 2)
+
+		assertThat(outcome).isEqualTo(ReparseOutcome.WholeFile)
+		assertThat(doc.ktFile.treeMatches(newText)).isTrue()
+	}
+
 	@Test
 	fun `an edit that unbalances braces returns WholeFile and the text matches`() {
 		val doc = document()

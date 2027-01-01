@@ -12,6 +12,9 @@ import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.adfa.constants.PLUGIN_MAVEN_REPO_ZIP_NAME
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
 import org.appdevforall.codeonthego.app.configuration.CpuArch
+import org.appdevforall.codeonthego.assets.addons.BundleSource
+import org.appdevforall.codeonthego.assets.addons.BundledAddons
+import org.appdevforall.codeonthego.assets.addons.ZipBundleSource
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.TerminalInstaller
@@ -52,6 +55,7 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 		stagingDir: Path,
 		cpuArch: CpuArch,
 		entryName: String,
+		progress: InstallProgressTracker,
 	): Unit =
 		withContext(Dispatchers.IO) {
 			val entry =
@@ -59,7 +63,7 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 					?: throw FileNotFoundException(context.getString(R.string.err_asset_entry_not_found, entryName))
 			val time =
 				measureTimeMillis {
-					zipFile.getInputStream(entry).use { zipInput ->
+					progress.track(entryName, zipFile.getInputStream(entry), entry.size).use { zipInput ->
 						when (entry.name) {
 							GRADLE_DISTRIBUTION_ARCHIVE_NAME,
 							ANDROID_SDK_ZIP,
@@ -120,14 +124,14 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 											stagingDir = stagingDir,
 											prefix = "bootstrap",
 											writeTo = { path ->
-												zipFile.getInputStream(entry).use { freshZipInput ->
+												progress.track(entryName, zipFile.getInputStream(entry), entry.size).use { freshZipInput ->
 													Files.newOutputStream(path).use { out ->
 														freshZipInput.copyTo(out)
 													}
 												}
 											},
 											useChannel = { ch ->
-												TerminalInstaller.installIfNeeded(context, ch)
+												TerminalInstaller.installIfNeeded(context, ch, onProgress = progress::onTerminalProgress)
 											},
 										)
 									}
@@ -174,13 +178,18 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 							}
 
 							else -> {
-								throw IllegalStateException("Unknown entry: $entryName")
+								if (!BundledAddons.isAddonEntry(entryName)) {
+									throw IllegalStateException("Unknown entry: $entryName")
+								}
+								installBundledAddon(context, entryName, zipInput)
 							}
 						}
 					}
 				}
 			logger.info("Extraction of '{}' completed in {}ms", entry.name, time)
 		}
+
+	override fun bundleSource(context: Context): BundleSource = ZipBundleSource(zipFile)
 
 	override suspend fun postInstall(
 		context: Context,

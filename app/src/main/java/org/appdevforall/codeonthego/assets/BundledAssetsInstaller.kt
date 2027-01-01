@@ -16,6 +16,9 @@ import org.adfa.constants.PLUGIN_MAVEN_REPO_ZIP_BR
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE_BR
 import org.appdevforall.codeonthego.app.configuration.CpuArch
+import org.appdevforall.codeonthego.assets.addons.AssetManagerBundleSource
+import org.appdevforall.codeonthego.assets.addons.BundleSource
+import org.appdevforall.codeonthego.assets.addons.BundledAddons
 import org.appdevforall.codeonthego.managers.ToolsManager
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
@@ -28,6 +31,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
@@ -50,9 +54,13 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 		stagingDir: Path,
 		cpuArch: CpuArch,
 		entryName: String,
+		progress: InstallProgressTracker,
 	): Unit =
 		withContext(Dispatchers.IO) {
 			val assets = context.assets
+
+			// An asset stream's available() is the asset's whole remaining length.
+			fun track(stream: InputStream) = progress.track(entryName, stream, stream.available().toLong())
 			when (entryName) {
 				GRADLE_DISTRIBUTION_ARCHIVE_NAME,
 				ANDROID_SDK_ZIP,
@@ -63,7 +71,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 					}
 					Files.createDirectories(destDir)
 					val assetPath = ToolsManager.getCommonAsset("$entryName.br")
-					assets.open(assetPath).use { assetStream ->
+					track(assets.open(assetPath)).use { assetStream ->
 						BrotliInputStream(assetStream).use { srcStream ->
 							AssetsInstallationHelper.extractZipToDir(srcStream, destDir)
 						}
@@ -77,7 +85,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 					}
 					Files.createDirectories(destDir)
 					// 1) harvested repo
-					assets.open(ToolsManager.getCommonAsset("$entryName.br")).use { assetStream ->
+					track(assets.open(ToolsManager.getCommonAsset("$entryName.br"))).use { assetStream ->
 						BrotliInputStream(assetStream).use { srcStream ->
 							AssetsInstallationHelper.extractZipToDir(srcStream, destDir)
 						}
@@ -93,7 +101,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 
 				GRADLE_API_NAME_JAR_ZIP -> {
 					val assetPath = ToolsManager.getCommonAsset(GRADLE_API_NAME_JAR_BR)
-					BrotliInputStream(assets.open(assetPath)).use { input ->
+					BrotliInputStream(track(assets.open(assetPath))).use { input ->
 						val destFile = Environment.GRADLE_GEN_JARS.resolve(GRADLE_API_NAME_JAR)
 						destFile.outputStream().use { output ->
 							input.copyTo(output)
@@ -103,7 +111,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 
 				TEMPLATE_CORE_ARCHIVE -> {
 					val assetPath = ToolsManager.getCommonAsset(TEMPLATE_CORE_ARCHIVE_BR)
-					BrotliInputStream(assets.open(assetPath)).use { input ->
+					BrotliInputStream(track(assets.open(assetPath))).use { input ->
 						val destFile = Environment.TEMPLATES_DIR.resolve(TEMPLATE_CORE_ARCHIVE)
 						destFile.outputStream().use { output ->
 							input.copyTo(output)
@@ -128,8 +136,10 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 							withTempZipChannel(
 								stagingDir = stagingDir,
 								prefix = "bootstrap",
-								writeTo = { path -> writeBrotliAssetToPath(context, assetPath, path) },
-								useChannel = { ch -> TerminalInstaller.installIfNeeded(context, ch) },
+								writeTo = { path -> writeBrotliAssetToPath(context, assetPath, path, ::track) },
+								useChannel = { ch ->
+									TerminalInstaller.installIfNeeded(context, ch, onProgress = progress::onTerminalProgress)
+								},
 							)
 						}
 
@@ -141,7 +151,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 				}
 
 				DOCUMENTATION_DB -> {
-					BrotliInputStream(assets.open(ToolsManager.getDatabaseAsset("${DOCUMENTATION_DB}.br"))).use { input ->
+					BrotliInputStream(track(assets.open(ToolsManager.getDatabaseAsset("${DOCUMENTATION_DB}.br")))).use { input ->
 						Environment.DOC_DB.outputStream().use { output ->
 							input.copyTo(output)
 						}
@@ -160,7 +170,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 					Files.createDirectories(pluginDirPath)
 
 					val assetPath = ToolsManager.getCommonAsset("$entryName.br")
-					assets.open(assetPath).use { assetStream ->
+					track(assets.open(assetPath)).use { assetStream ->
 						BrotliInputStream(assetStream).use { brotliStream ->
 							AssetsInstallationHelper.extractZipToDir(brotliStream, pluginDirPath)
 						}
@@ -169,10 +179,15 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 				}
 
 				else -> {
-					throw IllegalStateException("Unknown entry: $entryName")
+					if (!BundledAddons.isAddonEntry(entryName)) {
+						throw IllegalStateException("Unknown entry: $entryName")
+					}
+					track(assets.open(entryName)).use { installBundledAddon(context, entryName, it) }
 				}
 			}
 		}
+
+	override fun bundleSource(context: Context): BundleSource = AssetManagerBundleSource(context.assets)
 
 	override fun expectedSize(entryName: String): Long =
 		when (entryName) {
