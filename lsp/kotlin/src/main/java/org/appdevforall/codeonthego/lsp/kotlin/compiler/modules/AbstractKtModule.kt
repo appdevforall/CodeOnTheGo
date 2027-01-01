@@ -22,16 +22,21 @@ internal abstract class AbstractKtModule(
 	@Suppress("ktlint:standard:backing-property-naming")
 	private var _contentScope: GlobalSearchScope? = null
 
-	private fun maybeCreateScopesLocked() {
-		val searchScope = _baseSearchScope
-		if (searchScope != null) {
-			return
+	private fun baseSearchScopeLocked(): GlobalSearchScope =
+		_baseSearchScope ?: computeBaseContentScope().also {
+			_baseSearchScope = it
+			Sentry.addBreadcrumb("createBaseSearchScope(mod=$this, base=${it.hashCode()})")
 		}
 
-		_baseSearchScope = computeBaseContentScope()
-		_contentScope = KaContentScopeProvider.getInstance(project).getRefinedContentScope(this)
-		Sentry.addBreadcrumb("createSearchScopes(mod=$this, base=${_baseSearchScope?.hashCode()}, content=${_contentScope?.hashCode()})")
-	}
+	/**
+	 * Cached apart from the base scope: the provider reads [baseContentScope] of this module, which caches
+	 * the base scope before the refinement can throw. A later call must then still retry the refinement.
+	 */
+	private fun contentScopeLocked(): GlobalSearchScope =
+		_contentScope ?: KaContentScopeProvider.getInstance(project).getRefinedContentScope(this).also {
+			_contentScope = it
+			Sentry.addBreadcrumb("createContentScope(mod=$this, content=${it.hashCode()})")
+		}
 
 	/**
 	 * Computes the base content scope for this module.
@@ -55,18 +60,10 @@ internal abstract class AbstractKtModule(
 	}
 
 	override val baseContentScope: GlobalSearchScope
-		get() =
-			synchronized(searchScopeLock) {
-				maybeCreateScopesLocked()
-				checkNotNull(_baseSearchScope) { "failed to create base content scope" }
-			}
+		get() = synchronized(searchScopeLock) { baseSearchScopeLocked() }
 
 	override val contentScope: GlobalSearchScope
-		get() =
-			synchronized(searchScopeLock) {
-				maybeCreateScopesLocked()
-				checkNotNull(_contentScope) { "failed to create content refined scope" }
-			}
+		get() = synchronized(searchScopeLock) { contentScopeLocked() }
 
 	override val directDependsOnDependencies: List<KtModule>
 		get() = emptyList()

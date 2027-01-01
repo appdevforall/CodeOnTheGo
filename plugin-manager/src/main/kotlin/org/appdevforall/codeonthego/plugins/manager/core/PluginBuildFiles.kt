@@ -62,6 +62,13 @@ class PluginBuildFiles internal constructor(
 		return pluginsDir.listFiles { f -> isPluginFile(f) && f.nameWithoutExtension == stem }.isNullOrEmpty()
 	}
 
+	/** The plugin ID of every plugin file whose manifest can be read. */
+	fun installedIds(): Set<String> =
+		pluginsDir
+			.listFiles(::isPluginFile)
+			.orEmpty()
+			.mapNotNullTo(HashSet()) { file -> runCatching { readPluginId(file) }.getOrNull() }
+
 	/** Every plugin file whose manifest has [pluginId]. Its name can't tell: it names the build. */
 	fun filesOf(pluginId: String): List<File> =
 		pluginsDir

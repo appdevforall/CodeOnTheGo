@@ -52,6 +52,7 @@ import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
 import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
+import org.appdevforall.codeonthego.assets.addons.reportAddonFailuresWhileInFront
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.databinding.ActivityMainBinding
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
@@ -66,6 +67,7 @@ import org.appdevforall.codeonthego.localWebServer.WebServer
 import org.appdevforall.codeonthego.models.DeepLinkRequest
 import org.appdevforall.codeonthego.models.EditorIntentExtras
 import org.appdevforall.codeonthego.models.PendingFileRequest
+import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
@@ -84,10 +86,12 @@ import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.MainScreenActions
 import org.appdevforall.codeonthego.utils.UrlManager
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
+import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
@@ -137,6 +141,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	// Tracked so a slower, older deep-link resolve (still in flight when a second, faster-resolving
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
 	private var latestDeepLinkRequest: DeepLinkRequest? = null
+
+	// Set when a launcher shortcut arrives, so the startup scan for the last project, which may still
+	// be running, does not open that project over the shortcut's screen (ADFA-3010).
+	private var autoOpenSuperseded = false
 
 	// The last deep-link request actually opened (or, if GeneralPreferences.confirmProjectOpen is on,
 	// actually confirmed) -- see handleOpenProject/askProjectOpenPermission. Persisted via
@@ -199,6 +207,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
 		MainScreenActions.register(this)
 		reloadKeymap(keymapStore)
+		reportAddonFailuresWhileInFront()
 
 		// Start WebServer after installation is complete
 		startWebServer()
@@ -230,8 +239,16 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			openLastProject()
 		}
 
+		val shortcutRequest = ShortcutRequest.from(this, intent)
+
 		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
 			handleDeepLinkRequest(deepLinkRequest)
+		} else if (shortcutRequest != null && savedInstanceState == null) {
+			// Takes the place of openLastProject(): the user asked for a specific screen, so reopening
+			// the last project over it would defeat the shortcut (ADFA-3010). Only on a fresh launch:
+			// a recreate keeps the screen in the ViewModel, and a process death redelivers this same
+			// Intent, which must not send the user back to the screen they have since left.
+			handleShortcutRequest(shortcutRequest)
 		} else if (savedInstanceState == null && !shouldShowPackageNameChangeDialog()) {
 			openLastProject()
 		}
@@ -303,18 +320,72 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		return true
 	}
 
+	private fun handleShortcutRequest(request: ShortcutRequest) {
+		// The newest request wins. A deep link still resolving must not navigate or ask over this one,
+		// the startup scan for the last project must not open it over this screen, and a confirmation
+		// that is already showing is answered by this newer request.
+		// Recorded as consumed too: a launch link still resolving would otherwise be retried from the
+		// original launch Intent after a process death, and open its project over this screen.
+		consumedDeepLinkRequests.add(latestDeepLinkRequest)
+		latestDeepLinkRequest = null
+		autoOpenSuperseded = true
+		if (activeOpenPermissionDialog?.isShowing == true) {
+			consumedDeepLinkRequests.add(activeOpenPermissionDialogRequest)
+			activeOpenPermissionDialog?.dismiss()
+		}
+		when (request) {
+			ShortcutRequest.CreateProject -> showCreateProject()
+
+			ShortcutRequest.OpenProjectList -> showOpenProject()
+
+			// handleOpenProject, not openProject: the "confirm before opening" preference applies, and
+			// the editor's own project-switch path asks before leaving a project that is already open.
+			is ShortcutRequest.OpenRecent -> handleOpenProject(File(request.location))
+		}
+	}
+
 	fun showCloneRepository(): Boolean {
 		viewModel.setScreen(SCREEN_CLONE_REPO)
 		return true
 	}
 
+	/** True from the title tap until the dialog closes, so a fast second tap cannot open another. */
+	private var experimentsDialogPending = false
+
 	private fun showExperiments() {
-		DialogUtils
-			.newMaterialDialogBuilder(this)
-			.setTitle(string.title_experiments_on)
-			.setItems(Experiment.entries.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(), null)
-			.setPositiveButton(android.R.string.ok, null)
-			.show()
+		if (experimentsDialogPending) return
+		experimentsDialogPending = true
+		lifecycleScope.launch {
+			val saved = Experiments.saved()
+			if (isFinishing || isDestroyed) return@launch
+			val experiments = Experiment.entries
+			val checked = BooleanArray(experiments.size) { experiments[it] in saved }
+			DialogUtils
+				.newMaterialDialogBuilder(this@MainActivity)
+				.setTitle(string.title_experiments)
+				.setMultiChoiceItems(
+					experiments.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(),
+					checked,
+				) { _, index, isChecked -> checked[index] = isChecked }
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(android.R.string.ok) { _, _ ->
+					val on = experiments.filterIndexedTo(mutableSetOf()) { index, _ -> checked[index] }
+					if (on != saved) {
+						saveExperiments(on)
+					}
+				}.setOnDismissListener { experimentsDialogPending = false }
+				.show()
+		}
+	}
+
+	private fun saveExperiments(on: Set<Experiment>) {
+		lifecycleScope.launch {
+			if (Experiments.save(on)) {
+				flashInfoLong(getString(string.msg_experiments_saved, getString(string.app_name)))
+			} else {
+				flashError(getString(string.msg_experiments_save_failed, getString(string.app_name)))
+			}
+		}
 	}
 
 	private fun showWarningDialog() {
@@ -547,6 +618,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					?: validProjects.maxByOrNull { it.lastModified() }
 
 			withContext(Dispatchers.Main) {
+				if (autoOpenSuperseded) return@withContext
 				when {
 					projectToOpen != null -> {
 						handleOpenProject(projectToOpen)
@@ -660,6 +732,11 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		hasTemplateIssues: Boolean = false,
 		pendingFileRequest: PendingFileRequest? = null,
 	) {
+		if (!WipeProjectScope.allows(root)) {
+			flashError(getString(string.instant_wipe_outside_blocked, projectsRoot().name))
+			return
+		}
+
 		// Captured before the bookkeeping call below overwrites it: EditorHandlerActivity.onNewIntent
 		// (already-live singleTask instance) needs to know what project WAS open to tell a genuine
 		// switch from a same-project no-op, but recordProjectOpenedBookkeeping's synchronous
@@ -714,6 +791,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
+		ShortcutRequest.from(this, intent)?.let {
+			handleShortcutRequest(it)
+			return
+		}
 		IntentCompat
 			.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)
 			// The consumed gate applies to a RE-FORWARD only. BaseEditorActivity bounces a request back

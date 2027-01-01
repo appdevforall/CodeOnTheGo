@@ -19,14 +19,15 @@ package org.appdevforall.codeonthego.activities
 
 import android.content.Context
 import androidx.annotation.VisibleForTesting
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import java.io.File
 
 /**
- * Whether the IDE has everything it needs to open a project: a JDK, an SDK, and the permissions to
- * reach them.
+ * Whether the IDE has everything it needs to open a project: a JDK, an SDK, a setup that was not cut
+ * short ([SetupMarker]), and the permissions to reach them.
  *
  * Asked by [DeepLinkActivity], because a link arriving before setup finishes would otherwise walk
  * straight past onboarding into an editor with no toolchain (ADFA-5067 review).
@@ -37,11 +38,11 @@ import java.io.File
  * thread, where nothing has loaded yet, so it asks what is on disk. Two questions, not two copies of
  * one question.
  *
- * Deliberately *not* the whole of what [SplashActivity] enforces -- free storage and the x86 exit are
+ * Deliberately *not* the whole of what [LauncherActivity] enforces -- free storage and the x86 exit are
  * its business, and a caller that finds this false should send the user there rather than re-deciding
  * any of it.
  *
- * The consequence, which is easy to miss: SplashActivity is reached only when this answers FALSE, so
+ * The consequence, which is easy to miss: LauncherActivity is reached only when this answers FALSE, so
  * whenever it answers true a deep link goes straight to the editor and Splash's low-storage dialog
  * and x86 `finishAffinity()` never run -- nor OnboardingActivity's primary-user, SD-card-install and
  * device-supported checks. A device that finished onboarding and has since filled its storage is
@@ -51,8 +52,7 @@ import java.io.File
  * that must cover them has to be added here too, or hoisted somewhere both paths share.
  */
 internal fun Context.isIdeSetupComplete(): Boolean =
-	isJdkInstalled() &&
-		androidSdkHome().exists() &&
+	areIdeToolsInstalled() &&
 		PermissionsHelper.areAllPermissionsGranted(this)
 
 /**
@@ -72,10 +72,20 @@ internal fun Context.isIdeSetupComplete(): Boolean =
  * the provider's job once it runs, and a directory that exists but holds nothing usable is a broken
  * install, not an unfinished setup.
  */
-private fun isJdkInstalled(): Boolean {
+internal fun isJdkInstalled(): Boolean {
 	val jvmDir = File(jdkInstallPrefix(), "lib/jvm")
 	return jvmDir.isDirectory && (jvmDir.list()?.isNotEmpty() == true)
 }
+
+/**
+ * Whether first-time setup has put a JDK and the Android SDK on disk and was not cut short
+ * ([SetupMarker]): [isIdeSetupComplete] without the permissions. The bundle sync at start-up
+ * (ADFA-7239) asks it, from the loader coroutine, before the JDK provider has loaded.
+ */
+internal fun areIdeToolsInstalled(): Boolean =
+	isJdkInstalled() &&
+		androidSdkHome().exists() &&
+		!SetupMarker.exists()
 
 /**
  * [Environment.PREFIX], or the same path it will hold once `Environment.init()` has run.

@@ -84,19 +84,10 @@ class TemplateWidgetViewProviderImpl : ITemplateWidgetViewProvider {
 		}
 	}
 
-	var callTooltip: ((String) -> Unit)? = null
-
-	private fun showTooltipForView(tooltipTag: String) {
-		callTooltip?.invoke(tooltipTag)
-	}
-
-	override fun applyCallTooltip(callTooltip: (String) -> Unit) {
-		this.callTooltip = callTooltip
-	}
-
 	override fun <T> createView(
 		context: Context,
 		widget: Widget<T>,
+		showTooltip: (tooltipTag: String) -> Unit,
 	): View {
 		if (widget is ParameterWidget<T>) {
 			widget.parameter.apply {
@@ -108,14 +99,14 @@ class TemplateWidgetViewProviderImpl : ITemplateWidgetViewProvider {
 		return when (widget) {
 			is TextFieldWidget -> createTextField(context, widget)
 			is CheckBoxWidget -> createCheckBox(context, widget)
-			is SpinnerWidget -> createSpinner(context, widget)
+			is SpinnerWidget -> createSpinner(context, widget, showTooltip)
 			else -> throw IllegalArgumentException("Unknown widget type : $widget")
 		}.also { createdView ->
 			if (widget is ParameterWidget<T>) {
 				widget.parameter.tooltipTag?.let { tag ->
 					(createdView as? ITooltipView)?.setTooltipLongPressListener {
 						createdView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-						showTooltipForView(tag)
+						showTooltip(tag)
 					}
 				}
 			}
@@ -212,6 +203,7 @@ class TemplateWidgetViewProviderImpl : ITemplateWidgetViewProvider {
 	private fun createSpinner(
 		context: Context,
 		widget: SpinnerWidget<*>,
+		showTooltip: (tooltipTag: String) -> Unit,
 	): View {
 		return LayoutSpinnerBinding
 			.inflate(LayoutInflater.from(context))
@@ -305,7 +297,7 @@ class TemplateWidgetViewProviderImpl : ITemplateWidgetViewProvider {
 						view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 						popupWindow.dismiss()
 						spinnerText.clearFocus()
-						showTooltipForView(widget.parameter.tooltipTag ?: "")
+						showTooltip(widget.parameter.tooltipTag ?: "")
 						true
 					}
 
