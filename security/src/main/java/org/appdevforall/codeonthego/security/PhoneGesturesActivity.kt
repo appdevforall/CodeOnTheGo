@@ -106,10 +106,10 @@ class PhoneGesturesActivity :
 		show()
 	}
 
-	/** Only now does the page know whether the phone has a Back button. */
+	/** Once the window is laid out, the page knows whether the phone has a Back button. */
 	override fun onAttachedToWindow() {
 		super.onAttachedToWindow()
-		show()
+		window.decorView.post(::show)
 	}
 
 	private fun firstPage(): Int = if (PhoneGestures.status(this) == PhoneGestures.Status.LEAVES) TEST else INTRO

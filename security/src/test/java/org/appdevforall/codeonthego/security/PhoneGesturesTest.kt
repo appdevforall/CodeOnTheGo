@@ -453,6 +453,14 @@ class PhoneGesturesTest {
 		assertThat(swipe(left = 0, bottom = 24)).isTrue()
 		assertThat(swipe(left = 0, bottom = 0)).isTrue()
 		assertThat(BackButton.isSwipe(context, null)).isFalse()
+
+		// Here the window has no bar at all.
+		phone("OnePlus")
+		setSwitch("oem_acc_sensor_three_finger", on = true)
+		val page = steps().get()
+		assertThat(page.text(R.id.way_back)).isEqualTo(string(ResR.string.phone_gestures_way_back_swipe))
+		assertThat(page.findViewById<View>(R.id.back_swipe).isVisible).isTrue()
+		assertThat(page.findViewById<View>(R.id.back_button).isVisible).isFalse()
 	}
 
 	@Test
