@@ -217,6 +217,18 @@ It covers the app and its libraries, except requery, `androidx`, `kotlin` and `k
 way, and the debugger. Constructors have only the checks in loops, static initializers none, and a method that would get too large
 stays as it is.
 
+The checks slow down debug builds of an app that uses the database debugger, most of all loops that do little else. There is no
+setting to leave them out. A release build has none. Measured with and without them:
+
+| | Pixel 6 Pro (64-bit, Android 17) | itel (32-bit, Android 14) |
+| --- | --- | --- |
+| Empty loop, 200 million turns | 41% slower | 3.7 times as slow (1.8 s to 6.5 s) |
+| Sorting 200,000 strings | 9% slower | 14% slower |
+| Parsing JSON | no change | 1% slower |
+| Size of the debug APK | +0.7% | +0.7% |
+
+So do not measure an app's speed in such a build.
+
 `LoopCheckWriterTest` adds the checks to functions that never return and ends each with the real `LoopChecks`.
 
 ## Checking a release APK
