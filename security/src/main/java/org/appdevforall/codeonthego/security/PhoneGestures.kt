@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.content.ContentResolver
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -50,7 +51,7 @@ object PhoneGestures {
 	 * One place in the phone's settings and what to turn off there. Each is a page and a trip of its own: the user
 	 * must remember the steps, since the settings cover the app.
 	 *
-	 * @param switches system settings that are 1 while a gesture is on. Read again each time, so the app knows a
+	 * @param switches system or secure settings that are 1 while a gesture is on. Read again each time, so the app knows a
 	 *   finished step without storing it.
 	 * @param picture the place, with the switches in a red box.
 	 * @param tried whether the steps were done on a phone of the maker.
@@ -109,6 +110,7 @@ object PhoneGestures {
 				Fix(
 					ResR.string.phone_gestures_turn_off_split,
 					ResR.string.phone_gestures_steps_oppo_split,
+					switches = listOf("allow_resizeable_screen"),
 					picture = R.drawable.three_finger_oppo_split_screen,
 					tried = true,
 				),
@@ -187,5 +189,8 @@ object PhoneGestures {
 	private fun setting(
 		context: Context,
 		name: String,
-	): Int = runCatching { Settings.System.getInt(context.contentResolver, name, -1) }.getOrDefault(-1)
+	): Int =
+		listOf<(ContentResolver, String, Int) -> Int>(Settings.System::getInt, Settings.Secure::getInt)
+			.map { read -> runCatching { read(context.contentResolver, name, -1) }.getOrDefault(-1) }
+			.max()
 }

@@ -295,7 +295,7 @@ class PhoneGesturesTest {
 		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_off))
 		assertThat(page.text(R.id.text)).isNull()
 
-		// The app cannot read the switch of the second place, so it asks.
+		// This phone has no setting for the switch of the second place, so the app asks.
 		page.press(R.id.primary)
 		assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
 		controller.toSettingsAndBack()
@@ -306,6 +306,25 @@ class PhoneGesturesTest {
 		page.tap(taken = false)
 		page.press(R.id.primary)
 		assertThat(page.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `the split screen switch of an OPPO phone is a secure setting, and tells like the others`() {
+		phone("OPPO")
+		val split = { on: Boolean -> Settings.Secure.putInt(context.contentResolver, "allow_resizeable_screen", if (on) 1 else 0) }
+		setSwitch("oplus_customize_smart_apperceive_screen_capture", on = false)
+		setSwitch("oplus_customize_screenshot_enable_area_screenshot", on = false)
+		split(true)
+		assertThat(PhoneGestures.status(context)).isEqualTo(Status.TAKES)
+		val controller = steps()
+		val page = controller.get()
+		page.press(R.id.primary)
+
+		controller.toSettingsAndBack()
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_still_on))
+		controller.toSettingsAndBack { split(false) }
+		assertThat(page.text(R.id.status)).isEqualTo(string(ResR.string.phone_gestures_off))
+		assertThat(PhoneGestures.status(context)).isEqualTo(Status.MAY_TAKE)
 	}
 
 	@Test
@@ -358,7 +377,17 @@ class PhoneGesturesTest {
 	fun `a step shows its picture at once, and the page stays when the screen is recreated`() {
 		phone("OPPO")
 		val controller = steps()
+		val picture = {
+			controller
+				.get()
+				.findViewById<ImageView>(R.id.picture)
+				.takeIf { it.isVisible }
+				?.let { shadowOf(it.drawable).createdFromResId }
+		}
+		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_screenshot)
+
 		controller.toSettingsAndBack()
+		assertThat(picture()).isNull()
 		controller.get().press(R.id.primary)
 		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_split_screen)
 		controller.recreate()
@@ -372,17 +401,7 @@ class PhoneGesturesTest {
 		PhoneGestures.record(took = true)
 		val page = page()
 		page.press(R.id.primary)
-		val picture = {
-			controller
-				.get()
-				.findViewById<ImageView>(R.id.picture)
-				.takeIf { it.isVisible }
-				?.let { shadowOf(it.drawable).createdFromResId }
-		}
-		assertThat(picture()).isEqualTo(R.drawable.three_finger_oppo_screenshot)
 
-
-		assertThat(picture()).isNull()
 		page.onBackPressedDispatcher.onBackPressed()
 		assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_title))
 		assertThat(page.isFinishing).isFalse()
