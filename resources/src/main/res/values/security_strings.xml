@@ -15,7 +15,7 @@
 		\n- turn the screen off
 		\n- turn the phone face down
 		\n\nOpen files will be closed and &lt;i&gt;unsaved changes will be lost&lt;/i&gt;.
-		\n\nTo return to the IDE, open the puzzle game and do two slow three-finger taps.
+		\n\nTo return to the IDE, open the puzzle game \"Code Breaker\" and do two slow three-finger taps.
 		\n\nTap the switch to the right to enable Instant Hide. You will be asked to rehearse the gestures.</string>
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">&lt;b&gt;&lt;i&gt;Permanently
@@ -26,6 +26,8 @@
 		gesture. Review the warnings below.</string>
 	<!-- Heading of the warnings below the switches, naming both features they apply to. -->
 	<string name="idepref_security_warnings_group">Warnings for Instant Hide and Instant Wipe</string>
+	<!-- The title of a warning below that heading, with the warning's number: "2. Close menus first". -->
+	<string name="idepref_security_warning_numbered">%1$d. %2$s</string>
 	<!-- Below the switches, always shown in bold red: a popup menu or list takes its own touches and has no window the gestures
 		can be read from, so neither gesture is seen until it is closed. Dialogs no longer block them. -->
 	<string name="idepref_security_dialogs_title">Close menus first</string>
@@ -64,9 +66,9 @@
 		&lt;b&gt;&lt;i&gt;immediately&lt;/i&gt;&lt;/b&gt; deletes all your projects and everything the app
 		keeps, including the terminal\'s files, SSH keys, and Git logins and settings. &lt;i&gt;There is no
 		confirmation and no undo.&lt;/i&gt; The phone\'s app settings still show the name &lt;b&gt;Code on the
-		Go&lt;/b&gt;, so a competent investigator can find the app. This is the best we can do for you. Good
+		Go&lt;/b&gt;. This means a competent investigator can still find the app. This is the best we can do for you. Good
 		luck!
-		\n\nThe app then stays a puzzle game.
+		\n\nThe app then stays a puzzle game, \"Code Breaker\".
 		\n\nTo use the IDE again, uninstall and reinstall Code on the Go. Restore your work from a backup copy
 		or recreate your work from scratch.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
@@ -118,9 +120,23 @@
 		copy.</string>
 
 	<!-- Safe gesture rehearsal shown before Instant Hide turns on; nothing is actually hidden. -->
-	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>
-	<string name="practice_hide_exit_instructions">Now the exit gesture: two three-finger taps in a row (a slow double tap) returns to the
-		IDE.</string>
+	<string name="practice_hide_instructions">Practice Instant Hide.
+		\n\nTo hide your work, tap the screen with three fingers at the same time.</string>
+	<!-- The second half of the rehearsal, above a picture of the puzzle game. Both must fit on the screen at the largest
+		font size, so the text is short. -->
+	<string name="practice_hide_exit_instructions">While your work is hidden, you see this puzzle game.
+		\n\nTo return to your work, tap slowly two times with three fingers. Try this now.</string>
+	<string name="practice_hide_game_picture">Picture of the puzzle game</string>
+
+	<!-- The page after the rehearsal. It shows the icon that the app has while hidden, with stealth_app_name below it. Its
+		button is phone_gestures_done, or phone_gestures_next where the phone's own gestures need steps too. -->
+	<string name="stealth_icon_on">Instant Hide is on.</string>
+	<string name="stealth_icon_title">Remember this icon</string>
+	<string name="stealth_icon_text">While your work is hidden, this icon replaces the Code on the Go icon, in the same place. If you
+		do not see this icon there, look in the list of all your apps.
+		\n\nTo return to your work:
+		\n1. Tap this icon. The puzzle game opens.
+		\n2. Tap slowly two times with three fingers.</string>
 
 	<!-- Said when the user leaves a rehearsal before its gestures were recognized: the feature is then off. A phone that
 		keeps the third finger for itself never lets the taps reach the app. -->
@@ -135,92 +151,113 @@
 		deleted. To use Instant Wipe, turn on the switch again and draw the circle in the rehearsal.</string>
 
 	<!-- The phone's own three-finger gestures. A phone that has them can take a three-finger touch away from the app, and
-		then each of them hides the IDE too. The first five are on the Security page and after the rehearsal, the rest on a page
-		of their own. The title and the button of the message are short, so they fit at the largest font size. %1$s is a phone maker's
-		name, not translated. Names of the phone's settings are in quotation marks. -->
+		then each of them hides the IDE too. First the warning on the Security page, with its button (row_open). %1$s is a phone
+		maker's name, not translated. -->
 	<string name="phone_gestures_title">The phone\'s three-finger gestures</string>
-	<string name="phone_gestures_row_takes">This phone has three-finger gestures, such as a screenshot or split screen. Each of
-		these gestures can also start Instant Hide, and unsaved changes will be lost. In the puzzle game, one of these gestures
-		made twice can return to the IDE.
-		\n\nTurn off these gestures in the phone\'s settings. Tap here to see how.</string>
-	<string name="phone_gestures_row_may">Some %1$s phones have three-finger gestures, such as a screenshot or split screen. Each
-		of these gestures can also start Instant Hide, and unsaved changes will be lost.
-		\n\nTap here to find out whether this phone has this problem.</string>
-	<string name="phone_gestures_row_unknown">Some phones have three-finger gestures, such as a screenshot or split screen. Each of
-		these gestures can also start Instant Hide, and unsaved changes will be lost. We found this problem on OPPO and OnePlus
-		phones. Phones made by Honor, Huawei, Motorola, realme, vivo and Xiaomi can have the same problem.
-		\n\nTap here to find out whether this phone has this problem.</string>
-	<string name="phone_gestures_row_leaves">At the last check, this phone had no three-finger gestures that can start Instant
-		Hide. If you turn on a three-finger gesture in the phone\'s settings, tap here to do the check again.</string>
-
-	<string name="phone_gestures_found_title">One more step</string>
-	<string name="phone_gestures_found_message">Instant Hide is on. The rehearsal showed that this phone has three-finger gestures,
-		such as a screenshot or split screen. Each of these gestures can also start Instant Hide, and unsaved changes will be
-		lost. In the puzzle game, one of these gestures made twice can return to the IDE.
+	<string name="phone_gestures_row_takes">This phone uses three-finger gestures, such as a screenshot or split screen. Each of
+		these gestures can also trigger Instant Hide, and unsaved changes will be lost.
 		\n\nTurn off these gestures in the phone\'s settings.</string>
-	<string name="phone_gestures_show_how">Show how</string>
+	<string name="phone_gestures_row_open_steps">Tap here to see how</string>
+	<string name="phone_gestures_row_may">Your %1$s phone may use three-finger gestures, such as a screenshot or split screen. Each of
+		these gestures can also trigger Instant Hide, and unsaved changes will be lost.</string>
+	<string name="phone_gestures_row_unknown">Your phone may use three-finger gestures, such as a screenshot or split screen. Each of
+		these gestures can also trigger Instant Hide, and unsaved changes will be lost. We found this problem on OPPO and OnePlus
+		phones. Phones made by Honor, Huawei, Motorola, realme, vivo and Xiaomi can have the same problem.</string>
+	<string name="phone_gestures_row_open_test">Tap here to test this phone</string>
+	<string name="phone_gestures_row_leaves">At the last test, this phone had no three-finger gestures that can trigger Instant
+		Hide. If you turn on a three-finger gesture in the phone\'s settings, test this phone again.</string>
+	<string name="phone_gestures_row_open_again">Tap here to test again</string>
 
-	<string name="phone_gestures_status_takes">This phone has this problem.</string>
-	<string name="phone_gestures_status_may">Some %1$s phones have this problem. Do the check below to find out whether this phone
-		does.</string>
-	<string name="phone_gestures_status_leaves">This phone did not have this problem at the last check.</string>
-	<string name="phone_gestures_status_unknown">We do not know whether this phone has this problem. Do the check below to find
-		out.</string>
-	<string name="phone_gestures_problem">Some phones have three-finger gestures, such as a screenshot or split screen. Code on the
-		Go cannot tell these gestures from the three-finger tap of Instant Hide. While Instant Hide is on:
-		\n\u2022 One of these gestures can hide Code on the Go. Unsaved changes will be lost.
-		\n\u2022 In the puzzle game, one of these gestures made twice can return to the IDE. A person who takes two screenshots of
-		the game can do this by accident.</string>
-	<string name="phone_gestures_check_heading">Check this phone</string>
-	<string name="phone_gestures_check_text">Tap the box with three fingers at the same time. Do not move the fingers on the screen.
-		Nothing will be hidden.</string>
-	<string name="phone_gestures_check_box">Tap here with three fingers</string>
-	<string name="phone_gestures_check_taken">This phone has this problem. The phone took the touch away from Code on the Go. Do
-		the steps below, then do this check again.</string>
-	<string name="phone_gestures_check_left">This phone does not have this problem with the current settings. Code on the Go got the
-		complete touch.</string>
-	<string name="phone_gestures_check_not_seen">Code on the Go did not see a tap with three fingers. Try again with a short tap.
-		If this message comes back each time, do the steps below, then do this check again.</string>
+	<!-- The pages that a tap on that warning opens. Each asks for one thing. The first page starts with one of the first
+		two texts, with its bold part in red, and goes on with phone_gestures_problem. -->
+	<string name="phone_gestures_problem_takes">&lt;b&gt;Your phone uses three-finger gestures,&lt;/b&gt; such as a screenshot or
+		split screen.</string>
+	<string name="phone_gestures_problem_may">&lt;b&gt;Your phone may use three-finger gestures,&lt;/b&gt; such as a screenshot or
+		split screen.</string>
+	<string name="phone_gestures_problem">Code on the Go cannot tell these gestures from the three-finger tap of Instant Hide. While
+		Instant Hide is on:
+		\n\u2022 You might use one of these gestures for the usual purpose and accidentally trigger Instant Hide, losing any
+		unsaved work.
+		\n\u2022 Worse, someone with your phone might use one of these gestures twice and accidentally turn off Instant Hide,
+		exposing your work!</string>
+	<string name="phone_gestures_fix">Show me how to fix this</string>
 
-	<string name="phone_gestures_steps_heading">What to do</string>
-	<string name="phone_gestures_steps_oppo">1. Open the phone\'s settings.
-		\n2. Tap \"System settings\", then \"Screenshot\". Turn off \"3-finger swipe down\" and \"3-finger touch and hold\".
-		\n3. Go back to the first page of the settings. Tap \"Special features\", then \"Split screen\". Turn off \"Swipe up with
-		3
-		fingers to enter Split screen\".
-		\n4. Come back to this page and do the check again.</string>
-	<string name="phone_gestures_steps_oneplus">1. Open the phone\'s settings.
-		\n2. Tap \"Buttons &amp; Gestures\", then \"Quick Gestures\". Turn off \"Three-Finger Screenshot\". On newer phones, look
-		for
-		\"Gestures &amp; motions\" and turn off each three-finger gesture.
-		\n3. Come back to this page and do the check again.</string>
-	<string name="phone_gestures_steps_honor">Open the phone\'s settings. Tap \"Accessibility features\", then \"Shortcuts &amp;
-		gestures\", then \"Take screenshot\". Turn off \"Three-finger screenshot\".</string>
-	<string name="phone_gestures_steps_huawei">Open the phone\'s settings. Tap \"Accessibility features\", then \"Motion control\" or
-		\"Shortcuts &amp; gestures\". Turn off \"Three-finger screenshot\".</string>
-	<string name="phone_gestures_steps_motorola">Open the phone\'s settings. Tap \"System\", then \"Gestures\". Turn off \"Three finger
-		screenshot\".</string>
-	<string name="phone_gestures_steps_realme">Open the phone\'s settings. Tap \"Convenience tools\", then \"Screenshot\". Turn off
-		\"3-finger swipe down\" and \"3-finger touch and hold\".</string>
-	<string name="phone_gestures_steps_vivo">Open the phone\'s settings. Tap \"Shortcuts &amp; accessibility\", then \"S-capture\". Turn
-		off \"Slide down with three fingers\".</string>
-	<string name="phone_gestures_steps_xiaomi">Open the phone\'s settings. Tap \"Additional settings\", then \"Gesture shortcuts\", then
-		\"Take a screenshot\". Turn off the three-finger gesture.</string>
-	<string name="phone_gestures_steps_untested">We did not try these steps on phones made by %1$s, and the names can be different on
-		your phone. If you cannot find a setting, search the phone\'s settings for \"three\" or \"3-finger\". Then do the check
-		again.</string>
-	<string name="phone_gestures_steps_untested_others">We tried only the steps for OPPO and OnePlus. On other phones the names can
-		be different. If you cannot find a setting, search the phone\'s settings for \"three\" or \"3-finger\".</string>
-	<string name="phone_gestures_steps_other">If the check finds the problem, open the phone\'s settings and search for \"three\" or
-		\"3-finger\". Turn off each three-finger gesture. Then do the check again.</string>
-	<string name="phone_gestures_open_settings">Open the phone\'s settings</string>
-	<string name="phone_gestures_more">More information and pictures</string>
-	<string name="phone_gestures_pictures">Turn off the switches in the red boxes. The pages on your phone can look
+	<!-- The test. -->
+	<string name="phone_gestures_test_title">Test this phone</string>
+	<string name="phone_gestures_test_text">Tap the box with three fingers at the same time. Do not move the fingers on the screen.
+		This test will NOT trigger Instant Hide.</string>
+	<string name="phone_gestures_test_box">Tap here with three fingers</string>
+	<string name="phone_gestures_test_failed">This phone uses three-finger gestures that can trigger Instant Hide.</string>
+	<string name="phone_gestures_test_failed_again">A three-finger gesture is still on.</string>
+	<string name="phone_gestures_test_passed">Finished. The phone\'s three-finger gestures cannot trigger Instant Hide now.</string>
+	<string name="phone_gestures_test_passed_text">If you turn on a three-finger gesture later, do this test again.</string>
+	<string name="phone_gestures_test_not_seen">The test did not work. Tap the box with three fingers at the same time, then lift the
+		fingers.</string>
+	<string name="phone_gestures_steps_again">Show the steps again</string>
+	<string name="phone_gestures_done">Done</string>
+
+	<!-- One page for each place in the phone's settings: "Step 1 of 3", what to turn off, and the way there. The user leaves
+		the app to do the steps, so there are few of them. phone_gestures_steps gets one of the lists as %1$s. Names of the phone's
+		settings are in quotation marks. -->
+	<string name="phone_gestures_step">Step %1$d of %2$d</string>
+	<string name="phone_gestures_turn_off_screenshot">Turn off the three-finger screenshot</string>
+	<string name="phone_gestures_turn_off_split">Turn off the three-finger split screen</string>
+	<string name="phone_gestures_turn_off_all">Turn off the three-finger gestures</string>
+	<string name="phone_gestures_steps">In the phone\'s settings:
+		\n%1$s</string>
+	<!-- How to come back to the page: above a picture of the phone's Back button with the callout phone_gestures_this_is_back,
+		or, on a phone without that button, above a picture of the swipe. -->
+	<string name="phone_gestures_way_back">When you finish, or if you forget a step, tap Back until you see this page.</string>
+	<string name="phone_gestures_way_back_swipe">When you finish, or if you forget a step, swipe from the left edge of the screen to the
+		middle. Do this until you see this page.</string>
+	<string name="phone_gestures_this_is_back">This is Back</string>
+	<string name="phone_gestures_steps_oppo_screenshot">1. Tap \"System settings\".
+		\n2. Tap \"Screenshot\".
+		\n3. Turn off each switch that says \"3-finger\".</string>
+	<string name="phone_gestures_steps_oppo_split">1. Tap \"Special features\".
+		\n2. Tap \"Split screen\".
+		\n3. Turn off the switch that says \"3 fingers\".</string>
+	<string name="phone_gestures_steps_oneplus">1. Tap \"Buttons &amp; Gestures\".
+		\n2. Tap \"Quick Gestures\".
+		\n3. Turn off \"Three-Finger Screenshot\".</string>
+	<string name="phone_gestures_steps_honor">1. Tap \"Accessibility features\".
+		\n2. Tap \"Shortcuts &amp; gestures\".
+		\n3. Tap \"Take screenshot\".
+		\n4. Turn off \"Three-finger screenshot\".</string>
+	<string name="phone_gestures_steps_huawei">1. Tap \"Accessibility features\".
+		\n2. Tap \"Motion control\" or \"Shortcuts &amp; gestures\".
+		\n3. Turn off \"Three-finger screenshot\".</string>
+	<string name="phone_gestures_steps_motorola">1. Tap \"System\".
+		\n2. Tap \"Gestures\".
+		\n3. Turn off \"Three finger screenshot\".</string>
+	<string name="phone_gestures_steps_realme">1. Tap \"Convenience tools\".
+		\n2. Tap \"Screenshot\".
+		\n3. Turn off each switch that says \"3-finger\".</string>
+	<string name="phone_gestures_steps_vivo">1. Tap \"Shortcuts &amp; accessibility\".
+		\n2. Tap \"S-capture\".
+		\n3. Turn off \"Slide down with three fingers\".</string>
+	<string name="phone_gestures_steps_xiaomi">1. Tap \"Additional settings\".
+		\n2. Tap \"Gesture shortcuts\".
+		\n3. Tap \"Take a screenshot\".
+		\n4. Turn off the three-finger gesture.</string>
+	<string name="phone_gestures_steps_search">1. Tap the search box at the top.
+		\n2. Type \"3-finger\". If you find nothing, type \"three\".
+		\n3. Turn off each three-finger gesture that you find.</string>
+	<string name="phone_gestures_steps_untested">We did not try these steps on a %1$s phone. The names on your phone can be
 		different.</string>
-	<string name="phone_gestures_picture_oppo_screenshot">OPPO: \"System settings\", then \"Screenshot\"</string>
-	<string name="phone_gestures_picture_oppo_split">OPPO: \"Special features\", then \"Split screen\"</string>
-	<string name="phone_gestures_picture_oneplus">OnePlus: \"Buttons &amp; Gestures\", then \"Quick Gestures\"</string>
-	<string name="phone_gestures_other_phones">Other phones</string>
+	<string name="phone_gestures_give_up">If you cannot turn off a gesture, do not use the gesture while Instant Hide is on. Save your
+		work often.</string>
+	<string name="phone_gestures_picture">The red box shows what to turn off.</string>
+	<string name="phone_gestures_open_settings">Open the phone\'s settings</string>
+	<string name="phone_gestures_cannot_find">I cannot find the switch</string>
+	<!-- Back from the phone's settings: the app read that the switch is off, or still on, or it cannot read the switch and
+		asks. -->
+	<string name="phone_gestures_off">Done. This gesture is off.</string>
+	<string name="phone_gestures_still_on">A switch is still on. Do the steps again.</string>
+	<string name="phone_gestures_ask">Did you turn off the gesture?</string>
+	<string name="phone_gestures_next">Next step</string>
+	<string name="phone_gestures_ask_yes">Yes, next step</string>
+	<string name="phone_gestures_ask_no">No, show the steps</string>
 
 	<!-- Safe gesture rehearsal shown before Instant Wipe turns on; nothing is deleted. -->
 	<string name="practice_wipe_instructions">Practice Instant Wipe: with one finger, draw a single continuous circle spanning at least %1$d%%
@@ -228,7 +265,8 @@
 	<string name="gesture_success">Gesture recognized!</string>
 	<string name="gesture_success_with_check">✔ %1$s</string>
 
-	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
+	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest,
+		and the texts of Instant Hide and Instant Wipe above name the game by it. -->
 	<string name="stealth_app_name">Code Breaker</string>
 	<string name="cryptogram_title">Code Breaker - Cryptogram</string>
 	<string name="cryptogram_instructions">Each blue letter represents an encrypted code. Replace each cipher letter with your guess. Your

@@ -17,9 +17,11 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.content.ContentResolver
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -31,6 +33,8 @@ import org.appdevforall.codeonthego.resources.R as ResR
  * can't tell the two apart, so such a gesture hides the IDE too and the user must turn it off.
  */
 object PhoneGestures {
+	private const val TAG = "PhoneGestures"
+
 	enum class Status {
 		/** This phone takes the touch away: a three-finger tap here showed it, or its switch is on. */
 		TAKES,
@@ -43,11 +47,41 @@ object PhoneGestures {
 		UNKNOWN,
 	}
 
-	/** A picture of the page with the switches to turn off, taken on a phone of the maker. */
-	class Picture(
-		@param:DrawableRes val image: Int,
-		@param:StringRes val caption: Int,
-	)
+	/** What the app can read of the switches of a [Fix]. */
+	enum class Switches { ON, OFF, UNKNOWN }
+
+	/**
+	 * One place in the phone's settings and what to turn off there. Each is a page and a trip of its own: the user
+	 * must remember the steps, since the settings cover the app.
+	 *
+	 * @param switches system or secure settings that are 1 while a gesture is on. Read again each time, so the app knows a
+	 *   finished step without storing it.
+	 * @param picture the place, with the switches in a red box.
+	 * @param tried whether the steps were done on a phone of the maker.
+	 */
+	class Fix(
+		@param:StringRes val title: Int,
+		@param:StringRes val steps: Int,
+		private val switches: List<String> = emptyList(),
+		@param:DrawableRes val picture: Int? = null,
+		val tried: Boolean = false,
+	) {
+		fun read(context: Context): Switches {
+			val values = switches.map { setting(context, it) }
+			return when {
+				values.any { it == 1 } -> Switches.ON
+				values.isNotEmpty() && values.all { it == 0 } -> Switches.OFF
+				else -> Switches.UNKNOWN
+			}
+		}
+	}
+
+	/** For a phone whose steps are not known, or do not match. */
+	val SEARCH = Fix(ResR.string.phone_gestures_turn_off_all, ResR.string.phone_gestures_steps_search)
+
+	private fun screenshot(
+		@StringRes steps: Int,
+	) = listOf(Fix(ResR.string.phone_gestures_turn_off_screenshot, steps))
 
 	/**
 	 * A maker whose phones have three-finger gestures. OPPO and OnePlus were seen to take the touch, on a CPH2471
@@ -55,42 +89,55 @@ object PhoneGestures {
 	 * help pages.
 	 *
 	 * @param brands what [Build.MANUFACTURER] or [Build.BRAND] says, in lower case.
-	 * @param switches system settings that are 1 while a three-finger gesture is on.
 	 */
 	enum class Maker(
 		val label: String,
 		private val brands: Set<String>,
-		@param:StringRes val steps: Int,
-		val tested: Boolean = false,
-		val switches: List<String> = emptyList(),
-		val pictures: List<Picture> = emptyList(),
+		val fixes: List<Fix>,
 	) {
 		OPPO(
 			"OPPO",
 			setOf("oppo"),
-			ResR.string.phone_gestures_steps_oppo,
-			tested = true,
-			switches = listOf("oplus_customize_smart_apperceive_screen_capture", "oplus_customize_screenshot_enable_area_screenshot"),
-			pictures =
-				listOf(
-					Picture(R.drawable.three_finger_oppo_screenshot, ResR.string.phone_gestures_picture_oppo_screenshot),
-					Picture(R.drawable.three_finger_oppo_split_screen, ResR.string.phone_gestures_picture_oppo_split),
+			listOf(
+				Fix(
+					ResR.string.phone_gestures_turn_off_screenshot,
+					ResR.string.phone_gestures_steps_oppo_screenshot,
+					switches =
+						listOf(
+							"oplus_customize_smart_apperceive_screen_capture",
+							"oplus_customize_screenshot_enable_area_screenshot",
+						),
+					picture = R.drawable.three_finger_oppo_screenshot,
+					tried = true,
 				),
+				Fix(
+					ResR.string.phone_gestures_turn_off_split,
+					ResR.string.phone_gestures_steps_oppo_split,
+					switches = listOf("allow_resizeable_screen"),
+					picture = R.drawable.three_finger_oppo_split_screen,
+					tried = true,
+				),
+			),
 		),
 		ONEPLUS(
 			"OnePlus",
 			setOf("oneplus"),
-			ResR.string.phone_gestures_steps_oneplus,
-			tested = true,
-			switches = listOf("oem_acc_sensor_three_finger"),
-			pictures = listOf(Picture(R.drawable.three_finger_oneplus, ResR.string.phone_gestures_picture_oneplus)),
+			listOf(
+				Fix(
+					ResR.string.phone_gestures_turn_off_screenshot,
+					ResR.string.phone_gestures_steps_oneplus,
+					switches = listOf("oem_acc_sensor_three_finger"),
+					picture = R.drawable.three_finger_oneplus,
+					tried = true,
+				),
+			),
 		),
-		HONOR("Honor", setOf("honor"), ResR.string.phone_gestures_steps_honor),
-		HUAWEI("Huawei", setOf("huawei"), ResR.string.phone_gestures_steps_huawei),
-		MOTOROLA("Motorola", setOf("motorola"), ResR.string.phone_gestures_steps_motorola),
-		REALME("realme", setOf("realme"), ResR.string.phone_gestures_steps_realme),
-		VIVO("vivo", setOf("vivo", "iqoo"), ResR.string.phone_gestures_steps_vivo),
-		XIAOMI("Xiaomi", setOf("xiaomi", "redmi", "poco"), ResR.string.phone_gestures_steps_xiaomi),
+		HONOR("Honor", setOf("honor"), screenshot(ResR.string.phone_gestures_steps_honor)),
+		HUAWEI("Huawei", setOf("huawei"), screenshot(ResR.string.phone_gestures_steps_huawei)),
+		MOTOROLA("Motorola", setOf("motorola"), screenshot(ResR.string.phone_gestures_steps_motorola)),
+		REALME("realme", setOf("realme"), screenshot(ResR.string.phone_gestures_steps_realme)),
+		VIVO("vivo", setOf("vivo", "iqoo"), screenshot(ResR.string.phone_gestures_steps_vivo)),
+		XIAOMI("Xiaomi", setOf("xiaomi", "redmi", "poco"), screenshot(ResR.string.phone_gestures_steps_xiaomi)),
 		;
 
 		companion object {
@@ -111,16 +158,21 @@ object PhoneGestures {
 	 */
 	internal fun record(took: Boolean) {
 		runCatching { InstantHide.state.threeFingerTap = if (took) SecurityPreferences.TAP_TAKEN else SecurityPreferences.TAP_LEFT }
+			.onFailure { e -> Log.w(TAG, "Failed to keep what the three-finger tap showed", e) }
 	}
 
-	private val lastTap: Int get() = runCatching { InstantHide.state.threeFingerTap }.getOrDefault(SecurityPreferences.TAP_NOT_SEEN)
+	private val lastTap: Int
+		get() =
+			runCatching { InstantHide.state.threeFingerTap }
+				.onFailure { e -> Log.w(TAG, "Failed to read what the last three-finger tap showed", e) }
+				.getOrDefault(SecurityPreferences.TAP_NOT_SEEN)
 
 	/** Whether this phone took the last rehearsed or checked tap away. */
 	val tookLastTap: Boolean get() = lastTap == SecurityPreferences.TAP_TAKEN
 
 	fun status(context: Context): Status {
 		val maker = Maker.ofThisPhone()
-		val switchOn = maker?.switches.orEmpty().any { isOn(context, it) }
+		val switchOn = maker?.fixes.orEmpty().any { it.read(context) == Switches.ON }
 		return when (lastTap) {
 			SecurityPreferences.TAP_TAKEN -> {
 				Status.TAKES
@@ -141,9 +193,12 @@ object PhoneGestures {
 		}
 	}
 
-	// A maker's own setting: Android may refuse the read, and that says nothing about the switch.
-	private fun isOn(
+	// A maker's own setting, -1 when the phone has none or Android refuses the read: that says nothing about a switch.
+	private fun setting(
 		context: Context,
-		setting: String,
-	): Boolean = runCatching { Settings.System.getInt(context.contentResolver, setting, 0) == 1 }.getOrDefault(false)
+		name: String,
+	): Int =
+		listOf<(ContentResolver, String, Int) -> Int>(Settings.System::getInt, Settings.Secure::getInt)
+			.map { read -> runCatching { read(context.contentResolver, name, -1) }.getOrDefault(-1) }
+			.max()
 }

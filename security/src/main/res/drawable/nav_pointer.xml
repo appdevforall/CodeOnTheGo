@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The point of the callout. -->
+<vector
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="16dp"
+	android:height="8dp"
+	android:viewportWidth="16"
+	android:viewportHeight="8">
+	<path
+		android:fillColor="?attr/colorPrimary"
+		android:pathData="M0,0 h16 l-8,8 Z" />
+</vector>

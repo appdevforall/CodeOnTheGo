@@ -34,6 +34,7 @@ class BuiltAppsNoticeTest {
 		val warnings = SecurityWarnings()
 		assertThat(warnings.children.map { it.javaClass })
 			.containsExactly(
+				PhoneGesturesNotice::class.java,
 				DialogsWarning::class.java,
 				ScreenReaderWarning::class.java,
 				StoppedAppNotice::class.java,
@@ -46,7 +47,7 @@ class BuiltAppsNoticeTest {
 
 	@Test
 	fun `the notice says to uninstall the apps the user built, and is not a button`() {
-		val row = BuiltAppsNotice().onCreateView(context)
+		val row = BuiltAppsNotice(5).onCreateView(context)
 
 		assertThat(row.summary.toString()).isEqualTo(context.getString(R.string.idepref_security_builtApps_summary))
 		assertThat(row.isSelectable).isFalse()
@@ -59,7 +60,7 @@ class BuiltAppsNoticeTest {
 		val summary = view.findViewById<TextView>(android.R.id.summary)
 		check(summary.maxLines == 10) { "the standard row's limit changed: ${summary.maxLines}" }
 
-		BuiltAppsNotice().onCreateView(themed).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+		BuiltAppsNotice(5).onCreateView(themed).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
 
 		assertThat(summary.maxLines).isEqualTo(Int.MAX_VALUE)
 	}
@@ -70,7 +71,7 @@ class BuiltAppsNoticeTest {
 		val view = LayoutInflater.from(themed).inflate(androidx.preference.R.layout.preference_material, null)
 		val summary = view.findViewById<TextView>(android.R.id.summary)
 
-		BuiltAppsNotice().onCreateView(themed).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+		BuiltAppsNotice(5).onCreateView(themed).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
 
 		val text = summary.text as Spanned
 		val lines = text.toString().split('\n')
@@ -86,7 +87,7 @@ class BuiltAppsNoticeTest {
 
 	@Test
 	fun `the notice names the projects folder that stays in view, and is not a button`() {
-		val row = ProjectsFolderNotice().onCreateView(context)
+		val row = ProjectsFolderNotice(6).onCreateView(context)
 
 		assertThat(row.summary.toString()).contains(Environment.PROJECTS_FOLDER)
 		assertThat(row.isSelectable).isFalse()

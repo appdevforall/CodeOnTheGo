@@ -29,6 +29,8 @@ import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -74,6 +76,9 @@ class HidePracticeOverlayView
 			}
 
 		private val instruction: TextView
+
+		/** What the user sees while the IDE is hidden: the way back is practiced on it. */
+		private val game: ImageView
 		private val feedback: TextView
 
 		// Step 1: the three-finger tap that engages the disguise.
@@ -89,7 +94,6 @@ class HidePracticeOverlayView
 			}
 
 		init {
-			setWillNotDraw(false)
 			setBackgroundColor(ContextCompat.getColor(context, R.color.practice_overlay_background))
 			val density = resources.displayMetrics.density
 
@@ -106,7 +110,23 @@ class HidePracticeOverlayView
 					)
 					text = context.getString(ResR.string.practice_hide_instructions)
 				}
-			addView(instruction, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+			game =
+				ImageView(context).apply {
+					setImageResource(R.drawable.puzzle_game)
+					contentDescription = context.getString(ResR.string.practice_hide_game_picture)
+					val side = (PADDING_H_DP * density).toInt()
+					setPadding(side, 0, side, (PADDING_BOTTOM_DP * density).toInt())
+					visibility = INVISIBLE
+				}
+			// The picture takes the room that the text leaves, which is little at a large font size.
+			addView(
+				LinearLayout(context).apply {
+					orientation = LinearLayout.VERTICAL
+					addView(instruction, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+					addView(game, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+				},
+				LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+			)
 
 			feedback =
 				TextView(context).apply {
@@ -142,6 +162,7 @@ class HidePracticeOverlayView
 			completed = false
 			exitStep = false
 			feedback.visibility = GONE
+			game.visibility = INVISIBLE
 			activeTouchPointers.clear()
 			instruction.text = context.getString(ResR.string.practice_hide_instructions)
 			alpha = 1f
@@ -176,8 +197,9 @@ class HidePracticeOverlayView
 			return true
 		}
 
-		override fun onDraw(canvas: Canvas) {
-			super.onDraw(canvas)
+		/** Draws the fingers over the picture of the game. */
+		override fun dispatchDraw(canvas: Canvas) {
+			super.dispatchDraw(canvas)
 			for (point in activeTouchPointers.values) {
 				canvas.drawCircle(point.x, point.y, dotRadiusPx, dotPaint)
 			}
@@ -189,6 +211,7 @@ class HidePracticeOverlayView
 			invalidate()
 			postDelayed({
 				feedback.visibility = GONE
+				game.visibility = VISIBLE
 				exitStep = true
 				instruction.text = context.getString(ResR.string.practice_hide_exit_instructions)
 				activeTouchPointers.clear()
@@ -201,6 +224,7 @@ class HidePracticeOverlayView
 			onRecognized()
 			activeTouchPointers.clear()
 			invalidate()
+			game.visibility = INVISIBLE
 			feedback.visibility = VISIBLE
 			animate()
 				.alpha(0f)
