@@ -10,6 +10,7 @@ android {
 	namespace = "${BuildConfig.PACKAGE_NAME}.kt.analysis"
 }
 
+// Bumping the jar changes the Kotlin payload key (ADR 0020): run generate_assets.yml.
 val ktAndroidRepo = "https://github.com/appdevforall/kotlin-android"
 val ktAndroidVersion = "2.3.255"
 val ktAndroidTag = "v$ktAndroidVersion-b006e8c"
@@ -65,6 +66,14 @@ val stripKtAndroidJar by tasks.registering(Jar::class) {
 	duplicatesStrategy = DuplicatesStrategy.FAIL
 	isPreserveFileTimestamps = false
 	isReproducibleFileOrder = true
+}
+
+// ADFA-7712: :app dexes this jar into the stable part of the Kotlin payload (ADR 0020).
+val ktAndroidStrippedElements: Configuration by configurations.creating {
+	isCanBeConsumed = true
+	isCanBeResolved = false
+	attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named("cogo-kt-android-stripped")) }
+	outgoing.artifact(stripKtAndroidJar)
 }
 
 dependencies {

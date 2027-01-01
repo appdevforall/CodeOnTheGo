@@ -99,6 +99,10 @@
 	<string name="msg_no_references">No references found</string>
 	<string name="msg_no_imports_found">No imports found</string>
 	<string name="msg_import_file_changed">The file changed. Try importing again.</string>
+	<string name="kotlin_payload_missing">Kotlin code analysis is off: the Kotlin compiler is not installed. Copy %1$s from this build to %2$s, then reopen the project.</string>
+	<string name="kotlin_payload_mismatch">Kotlin code analysis is off: %1$s holds a different Kotlin compiler than this build. Copy the matching %1$s to %2$s, then reopen the project.</string>
+	<string name="kotlin_payload_copy_failed">Kotlin code analysis could not start: the Kotlin compiler could not be copied. Reopen the project to try again.</string>
+	<string name="kotlin_payload_load_failed">Kotlin code analysis could not start. Restart the app to try again.</string>
 	<!-- Shown when the "Import class(es)" quick fix finds no class matching an unresolved symbol. %1$s is the unresolved simple name. -->
 	<string name="msg_no_importable_class">No importable class named \'%1$s\'.</string>
 	<!-- Same as msg_no_importable_class, shown instead of it while library indexing is still in progress, since a matching class may still turn up once indexing finishes. %1$s is the unresolved simple name. -->
