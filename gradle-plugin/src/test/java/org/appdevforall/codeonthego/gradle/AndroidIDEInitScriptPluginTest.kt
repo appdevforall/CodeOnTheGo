@@ -38,8 +38,8 @@ class AndroidIDEInitScriptPluginTest {
 	}
 
 	/**
-	 * The init script injects the IDE plugin into the root buildscript and applies it by ID on
-	 * every subproject. Nothing about that is version-specific. AGP_VERSION_LATEST (9.3.1) needs
+	 * The init script injects the IDE plugin into each module's buildscript and applies it by ID
+	 * there. Nothing about that is version-specific. AGP_VERSION_LATEST (9.3.1) needs
 	 * Gradle 9.5 or newer, so the arms are the oldest Gradle it accepts and the one the IDE bundles.
 	 */
 	@ParameterizedTest
@@ -69,6 +69,39 @@ class AndroidIDEInitScriptPluginTest {
 			assertThat(result.output)
 				.doesNotContain("Adding LogSender dependency to variant '$variant' of project ':app'")
 		}
+	}
+
+	/**
+	 * ADFA-7432: the IDE plugin must load from the module's buildscript classloader, not the
+	 * root's. On the root's, every change to the plugin jar gave every library a new transform key.
+	 * A second init script asks each buildscript classloader for the class of the plugin applied
+	 * to ':app'.
+	 */
+	@Test
+	fun `test the IDE plugin loads from the module's buildscript, not the root's`(
+		@TempDir dir: File,
+	) {
+		val probe = File(dir, "probe.init.gradle")
+		probe.writeText(
+			"""
+			gradle.projectsEvaluated { g ->
+				def app = g.rootProject.project(':app')
+				def plugin = app.plugins.findPlugin('${BuildInfo.PACKAGE_NAME}')
+				if (plugin == null) throw new GradleException("The IDE plugin was not applied to :app")
+				def name = plugin.getClass().name
+				def visible = { p ->
+					try { p.buildscript.classLoader.loadClass(name); true } catch (ClassNotFoundException ignored) { false }
+				}
+				println "IDE plugin visible from the root buildscript: ${'$'}{visible(g.rootProject)}"
+				println "IDE plugin visible from the :app buildscript: ${'$'}{visible(app)}"
+			}
+			""".trimIndent(),
+		)
+
+		val result = buildProject(configureArgs = { it += listOf("--init-script", probe.absolutePath) })
+
+		assertThat(result.output).contains("IDE plugin visible from the :app buildscript: true")
+		assertThat(result.output).contains("IDE plugin visible from the root buildscript: false")
 	}
 
 	@Test
@@ -136,6 +169,7 @@ class AndroidIDEInitScriptPluginTest {
 			GradlePluginConfig.PROPERTY_JDWP_ENABLED,
 			GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED,
 			GradlePluginConfig.PROPERTY_QUICK_BUILD_ENABLED,
+			GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED,
 		],
 	)
 	fun `test sub-plugin leaves a non-Android project in an included build alone`(
@@ -161,6 +195,7 @@ class AndroidIDEInitScriptPluginTest {
 					// Read only by the sub-plugin they belong to; set both so any one can apply.
 					it += "-P${GradlePluginConfig.PROPERTY_LOG_SENDER_AAR}=${aar.absolutePath}"
 					it += "-P${GradlePluginConfig.PROPERTY_QUICK_BUILD_RUNTIME_AAR}=${aar.absolutePath}"
+					it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${aar.absolutePath}"
 				},
 			)
 
@@ -215,8 +250,8 @@ class AndroidIDEInitScriptPluginTest {
 
 	/**
 	 * The IDE plugin reaching a subproject at all is the whole point of the init script: it is
-	 * applied by ID, which only resolves off the root buildscript classpath the init script plugin
-	 * injects, so asserting ':app' proves that resolution works. The run only executes ':app:tasks',
+	 * applied by ID, which only resolves off the buildscript classpath the init script plugin
+	 * injects into each module, so asserting ':app' proves that resolution works. The run only executes ':app:tasks',
 	 * so ':nested:app' is never configured and the afterEvaluate that applies the plugin never
 	 * fires - asserting it would test task-graph configuration, not plugin injection.
 	 */

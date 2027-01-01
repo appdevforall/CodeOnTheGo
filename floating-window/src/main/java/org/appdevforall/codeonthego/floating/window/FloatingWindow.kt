@@ -93,6 +93,7 @@ class FloatingWindow internal constructor(
 		rootView.isContentTouch = { rawX, rawY -> isWithinContent(rawX, rawY) }
 		rootView.onContentTap = { rootView.post { focusContentAndShowIme() } }
 		rootView.onViewportChanged = { onViewportChanged() }
+		rootView.touchFilter = DockingManager.touchFilter?.invoke(windowContext)
 		composeView.setContent { this@FloatingWindow.Content() }
 	}
 
@@ -341,12 +342,17 @@ class FloatingWindow internal constructor(
 		if (focusable == value) return
 		focusable = value
 		focusedState.value = value
-		params.flags = OverlayLayoutParams.flagsFor(value)
-		safeUpdate()
+		refreshFlags()
 		if (!value) {
 			hideIme()
 			rootView.clearFocus()
 		}
+	}
+
+	/** Also for a change of [DockingManager.secure] while the window shows. */
+	internal fun refreshFlags() {
+		params.flags = OverlayLayoutParams.flagsFor(focusable)
+		safeUpdate()
 	}
 
 	private fun hideIme() {
@@ -463,12 +469,20 @@ internal class OverlayRootView(
 	var onContentTap: (() -> Unit)? = null
 	var onViewportChanged: (() -> Unit)? = null
 
+	/** See [DockingManager.touchFilter]. */
+	var touchFilter: ((MotionEvent, (MotionEvent) -> Boolean) -> Boolean)? = null
+
 	override fun onConfigurationChanged(newConfig: Configuration) {
 		super.onConfigurationChanged(newConfig)
 		onViewportChanged?.invoke()
 	}
 
 	override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+		val filter = touchFilter ?: return dispatchToContent(event)
+		return filter(event, ::dispatchToContent)
+	}
+
+	private fun dispatchToContent(event: MotionEvent): Boolean {
 		if (event.action == MotionEvent.ACTION_DOWN) {
 			onInsideTouch?.invoke()
 			if (isContentTouch?.invoke(event.rawX, event.rawY) == true) {

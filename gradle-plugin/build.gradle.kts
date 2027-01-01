@@ -77,6 +77,8 @@ tasks.named<Test>("test") {
 	useJUnitPlatform()
 	stageMavenLocalRepos()
 	passGradleUserHome()
+	// TargetRuntimePluginTest merges the runtime's real manifest
+	inputs.file(rootProject.file("subprojects/target-runtime/src/main/AndroidManifest.xml")).withPropertyName("targetRuntimeManifest")
 	// Run by sqliteReleaseApkTest below, which builds the AARs it needs
 	filter { excludeTestsMatching(sqliteReleaseApkTestClass) }
 }
@@ -84,7 +86,9 @@ tasks.named<Test>("test") {
 // The release-APK guard (ADFA-7138): SqliteReleaseApkTest builds the minified release and the debug variant
 // of a sample app that opted into the SQLite debugger, with the real debugger, rewrite runtime and requery
 // AARs, and runs scripts/check-release-apk-no-sqlite-debugger.sh on both APKs. A task of its own because it
-// needs the NDK-built debugger AAR, which the other tests do not; CI's build_apk job runs it on every push.
+// needs the NDK-built debugger AAR, which the other tests do not. CI's build_apk job runs it on stage and on a
+// branch that changes one of its inputs; check_changes in .github/workflows/debug.yml lists them, so keep that
+// list in step with the projects and files below.
 val requeryAar =
 	configurations.create("sqliteReleaseApkTestRequery") {
 		isCanBeConsumed = false

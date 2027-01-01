@@ -80,6 +80,21 @@ public final class GradlePluginConfig {
 	public static final String PROPERTY_SQLITE_REWRITE_RUNTIME_AAR = "androidide.sqliteRewriteRuntime.aar";
 
 	/**
+	 * Property that adds the target runtime (self-attaching debugger support, ADFA-7162) to debuggable variants. Code on the Go sets it on Run and Debug builds, never on assemble or bundle. Value can be <code>true</code> or <code>false</code>.
+	 */
+	public static final String PROPERTY_TARGET_RUNTIME_ENABLED = "cotg.targetruntime.enabled";
+
+	/**
+	 * The path to the target runtime AAR file, passed by Code on the Go like {@link #PROPERTY_LOG_SENDER_AAR}.
+	 */
+	public static final String PROPERTY_TARGET_RUNTIME_AAR = "cotg.targetruntime.aar";
+
+	/**
+	 * Lowercase hex SHA-256 of the signing certificate of the CoGo that builds the app. The target runtime accepts calls only from a caller signed with it (ADFA-7162).
+	 */
+	public static final String PROPERTY_IDE_CERT = "cotg.ide.cert";
+
+	/**
 	 * Property that is set in tests to indicate that the plugin is being applied in a test environment.
 	 * <p>
 	 * <b>This is an internal property and should not be manually set by users.</b>

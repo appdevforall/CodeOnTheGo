@@ -24,6 +24,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.text.TextUtils
+import android.text.format.Formatter
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -31,9 +32,9 @@ import android.view.ViewGroup.LayoutParams
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.annotation.PluralsRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
-import androidx.collection.MutableIntObjectMap
 import androidx.core.content.IntentCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.GravityCompat
@@ -50,6 +51,7 @@ import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +65,7 @@ import org.appdevforall.codeonthego.actions.ActionsRegistry.Companion.getInstanc
 import org.appdevforall.codeonthego.actions.build.QuickBuildAction
 import org.appdevforall.codeonthego.actions.build.QuickRunAction
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
+import org.appdevforall.codeonthego.activities.MainActivity
 import org.appdevforall.codeonthego.activities.PluginManagerActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.analytics.DeepLinkMetric
@@ -75,6 +78,7 @@ import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.EditorEvents
 import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.addons.reportAddonFailuresWhileInFront
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.commands.Dismissible
 import org.appdevforall.codeonthego.commands.EditorDismissOrder
@@ -119,6 +123,7 @@ import org.appdevforall.codeonthego.models.PendingFileRequest
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.models.SaveResult
+import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.plugins.manager.build.PluginBuildActionManager
 import org.appdevforall.codeonthego.plugins.manager.fragment.PluginFragmentFactory
 import org.appdevforall.codeonthego.plugins.manager.ui.PluginDrawableResolver
@@ -132,6 +137,7 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildResult
 import org.appdevforall.codeonthego.quickbuild.GenerateSourcesDeferral
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.shortcuts.KeyDispatchRequest
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
@@ -141,6 +147,9 @@ import org.appdevforall.codeonthego.tasks.executeAsync
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.ARCHIVE_EXTENSIONS
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.MAX_EDITOR_FILE_BYTES
+import org.appdevforall.codeonthego.ui.isArchive
+import org.appdevforall.codeonthego.ui.isTooLargeForEditor
 import org.appdevforall.codeonthego.utils.DeepLinkProjectLookup
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.DialogUtils.showConfirmationDialog
@@ -150,6 +159,7 @@ import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.IntentUtils.openImage
 import org.appdevforall.codeonthego.utils.UniqueNameBuilder
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.capHeightToSpaceBelow
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
@@ -171,6 +181,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Base class for EditorActivity. Handles logic for working with file editors.
@@ -194,6 +205,7 @@ open class EditorHandlerActivity :
 
 	private val pluginTabIndices = mutableMapOf<String, Int>()
 	private val tabIndexToPluginId = mutableMapOf<Int, String>()
+	private var tabUpdate: Job? = null
 	private val pluginTextScaler = PluginTextScaler(EditorPreferences.editorFontScale)
 
 	private val pluginFontScalingListener =
@@ -390,6 +402,8 @@ open class EditorHandlerActivity :
 	}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
+		// First, so the shortcut hand-off never clears the task down through this instance.
+		ActionContextProvider.editorCreated(this)
 		setupPluginFragmentFactory()
 		mBuildEventListener.setActivity(this)
 		super.onCreate(savedInstanceState)
@@ -406,6 +420,8 @@ open class EditorHandlerActivity :
 		}
 		didCompleteLiveOnCreate = true
 		reloadKeymap(keymapStore)
+		// With "Open last project" on, this screen opens over the main screen at start-up and hides its bar.
+		reportAddonFailuresWhileInFront()
 
 		// Registered here (right after super.onCreate() finishes wiring the toolbar/action registry),
 		// not just onResume (see there too), so this instance is discoverable via
@@ -515,7 +531,7 @@ open class EditorHandlerActivity :
 	override fun onPause() {
 		super.onPause()
 		// Record timestamps for all currently open files before saving the cache
-		val openFiles = editorViewModel.getOpenedFiles()
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		lifecycleScope.launch(Dispatchers.IO) {
 			openFiles.forEach { file ->
 				// Note: Using the file's absolutePath as the key
@@ -545,6 +561,22 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A hide or a wipe finishes this activity; a switch confirmed before it must not open over the
+		// disguise (ADFA-7375). The conceal also drops the armed request; this covers one drained first.
+		if (InstantHide.isConcealed(applicationContext)) return
+		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
+		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
+		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
+		// request is lost.
+		pending.shortcut?.let { request ->
+			applicationContext.startActivity(
+				Intent(applicationContext, MainActivity::class.java).apply {
+					putExtra(ShortcutRequest.EXTRA_KEY, request)
+					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+				},
+			)
+			return
+		}
 		val root = File(pending.projectRoot)
 		val ctx = applicationContext
 		// The value carried on the request, NOT the live global. Reading the global here was wrong on
@@ -593,6 +625,7 @@ open class EditorHandlerActivity :
 		super.onDestroy()
 		dismissCrashDialogsAboveFloatingWindows()
 		ActionContextProvider.clearActivity(this)
+		ActionContextProvider.editorDestroyed(this)
 		// Not dismissing this would leak the dialog's window (WindowLeaked) past this activity's
 		// death -- e.g. a rotation while the confirm-close dialog is showing.
 		//
@@ -673,6 +706,16 @@ open class EditorHandlerActivity :
 		// onResume() at all, so this can't re-expose a partially-constructed instance the way doing this
 		// unconditionally in onCreate() would.
 		ActionContextProvider.setActivity(this)
+		// While Instant Wipe is on, no project stays open where a wipe would leave it
+		// (WipeProjectScope): one opened before it was turned on, or restored here after the process died.
+		// A check that fails closes it. Skipped when the disguise has just taken over this screen.
+		// It closes without saving, floating windows included: unsaved edits there are lost.
+		val open = IProjectManager.getInstance().projectDirPath
+		if (!isFinishing && open.isNotBlank() && runCatching { !WipeProjectScope.allows(File(open)) }.getOrDefault(true)) {
+			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
+			closeProject(saveFloatingFiles = false)
+			return
+		}
 		isOpenedFilesSaved.set(false)
 		checkForExternalFileChanges()
 		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
@@ -687,18 +730,40 @@ open class EditorHandlerActivity :
 	 * false). A clean buffer may still have undo history after [IDEEditor.markUnmodified] / save; we
 	 * reload anyway so external edits are not ignored. Never replaces buffers with unsaved edits.
 	 *
+	 * A file that outgrew the editor's size limit is never read, because loading it can exhaust the
+	 * app's memory (ADFA-7479). Its tab is closed with a message, unless it has unsaved edits: those
+	 * stay, even with [force].
+	 *
 	 * @param force If true, reloads even if the buffer is modified or the timestamp hasn't changed.
 	 */
 	fun checkForExternalFileChanges(force: Boolean = false) {
-		val openFiles = editorViewModel.getOpenedFiles()
+		// A copy: getOpenedFiles() is a live view, and this loop can close tabs.
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		if (openFiles.isEmpty() || (fileTimestamps.isEmpty() && !force)) return
 
 		lifecycleScope.launch(Dispatchers.IO) {
+			val closedFiles = mutableListOf<File>()
+			val keptFiles = mutableListOf<File>()
 			openFiles.forEach { file ->
+				// An archive's tab shows a listing; reloading would replace it with the raw bytes.
+				if (file.isArchive) return@forEach
+
 				val lastKnownTimestamp = fileTimestamps[file.absolutePath] ?: 0L
 				val currentTimestamp = file.lastModified()
 
 				if (currentTimestamp > lastKnownTimestamp || force) {
+					if (file.isTooLargeForEditor()) {
+						withContext(Dispatchers.Main) {
+							val editorView = getEditorForFile(file) ?: return@withContext
+							if (editorView.isModified) {
+								keptFiles += file
+							} else {
+								closeFile(findIndexOfEditorByFile(file)) {}
+								closedFiles += file
+							}
+						}
+						return@forEach
+					}
 					val newContent = runCatching { file.readText() }.getOrNull() ?: return@forEach
 					withContext(Dispatchers.Main) {
 						val editorView = getEditorForFile(file) ?: return@withContext
@@ -710,14 +775,34 @@ open class EditorHandlerActivity :
 						fileTimestamps[file.absolutePath] = currentTimestamp
 						updateTabs()
 						// Without this, areFilesModified() (a cached flag, only ever recomputed as a side
-						// effect of a successful per-file write - see saveResultInternal) can stay
+						// effect of a successful per-file write - see saveEditorInternal) can stay
 						// stale-true after this reload+markAsSaved: nothing else here reflects that the
 						// buffer this loop just cleaned is no longer modified.
 						editorViewModel.areFilesModified = hasUnsavedFiles()
 					}
 				}
 			}
+			withContext(Dispatchers.Main) {
+				if (closedFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_closed, closedFiles)
+				if (keptFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_kept, keptFiles)
+			}
 		}
+	}
+
+	/** Returns true, after telling the user why, if [file] is too large to load in the editor. */
+	internal fun refuseIfTooLarge(file: File): Boolean {
+		if (!file.isTooLargeForEditor()) return false
+		log.warn("Cannot open {} as it is too large. File size: {} bytes", file, file.length())
+		flashTooLarge(R.plurals.msg_files_too_large_to_open, listOf(file))
+		return true
+	}
+
+	private fun flashTooLarge(
+		@PluralsRes message: Int,
+		files: List<File>,
+	) {
+		val limit = Formatter.formatShortFileSize(this, MAX_EDITOR_FILE_BYTES)
+		flashError(resources.getQuantityString(message, files.size, files.joinToString { it.name }, limit))
 	}
 
 	override fun saveOpenedFiles() {
@@ -836,19 +921,25 @@ open class EditorHandlerActivity :
 		}
 
 		lifecycleScope.launch(Dispatchers.IO) {
-			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
-			val selectedFileExists = File(cache.selectedFile).exists()
-
-			if (existingFiles.isEmpty()) return@launch
+			val (tooLargeFiles, filesToOpen) =
+				cache.allFiles
+					.filter { File(it.filePath).exists() }
+					.partition { File(it.filePath).isTooLargeForEditor() }
+			val selectedFile = File(cache.selectedFile)
+			val canSelectFile = selectedFile.exists() && !selectedFile.isTooLargeForEditor()
 
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
-				existingFiles.forEach { file ->
+				// One message for all of them, rather than one per tab from openFile.
+				if (tooLargeFiles.isNotEmpty()) {
+					flashTooLarge(R.plurals.msg_files_too_large_to_open, tooLargeFiles.map { File(it.filePath) })
+				}
+				filesToOpen.forEach { file ->
 					openFile(File(file.filePath), file.selection)
 				}
 
-				if (selectedFileExists) {
-					openFile(File(cache.selectedFile))
+				if (filesToOpen.isNotEmpty() && canSelectFile) {
+					openFile(selectedFile)
 				}
 			}
 		}
@@ -1318,7 +1409,7 @@ open class EditorHandlerActivity :
 			return openedFileIndex
 		}
 
-		if (!file.exists()) {
+		if (!file.exists() || refuseIfTooLarge(file)) {
 			return -1
 		}
 
@@ -1528,9 +1619,13 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					if (saveResultInternal(i, result)) wrote = true
-					progressConsumer?.invoke(i + 1, editorViewModel.getOpenedFileCount())
+				// The views, not their indices or files: during the loop a tab can close, which shifts
+				// the indices after it, or its file can be renamed.
+				val editors =
+					withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().mapNotNull(::getEditorForFile) }
+				editors.forEachIndexed { i, editor ->
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
+					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1543,12 +1638,25 @@ open class EditorHandlerActivity :
 		index: Int,
 		result: SaveResult,
 	) {
-		// IO for the same reason as saveAllResult - and this one is reached from
-		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
-		// dispatcher.
-		withContext(Dispatchers.IO) {
-			performFileSave {
-				if (saveResultInternal(index, result)) notifyQuickBuildOfSave()
+		// NonCancellable: a cancellation between raising the save count and the finally below would
+		// leave the count up.
+		withContext(NonCancellable) {
+			// The view, not the index: a tab that closes meanwhile shifts the indices after it. The
+			// save count goes up in the same main-thread section, so a recreate cannot release the
+			// view in between (see saveFileResult).
+			val editor =
+				withContext(Dispatchers.Main.immediate) {
+					getEditorAtIndex(index)?.also { editorViewModel.beginFileSave() }
+				} ?: return@withContext
+			// IO for the same reason as saveAllResult - and this one is reached from
+			// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
+			// dispatcher.
+			withContext(Dispatchers.IO) {
+				try {
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) notifyQuickBuildOfSave()
+				} finally {
+					endFileSave()
+				}
 			}
 		}
 	}
@@ -1676,21 +1784,6 @@ open class EditorHandlerActivity :
 		}
 	}
 
-	private suspend fun saveResultInternal(
-		index: Int,
-		result: SaveResult,
-	): Boolean {
-		if (index < 0 || index >= editorViewModel.getOpenedFileCount()) {
-			return false
-		}
-
-		// getEditorAtIndex walks the editor container, so it is resolved on Main; callers
-		// reach here from Dispatchers.IO (see saveAllAsync).
-		val frag = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return false
-		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return saveEditorInternal(frag, result) == FileSaveOutcome.WRITTEN
-	}
-
 	/**
 	 * Saves [frag]'s buffer and records what kind of file it was in [result].
 	 *
@@ -1703,7 +1796,7 @@ open class EditorHandlerActivity :
 	 * which marshals its own UI work. Editor state is read back on Main.
 	 *
 	 * The write and the bookkeeping that follows it are `NonCancellable`: [CodeEditorView.save]
-	 * is not cancellation-atomic, so cut between `writeTo` and its `markUnmodified()` - or
+	 * is not cancellation-atomic, so cut between `writeTo` and its `markSaved()` - or
 	 * before the tab below loses its asterisk - it would leave the bytes on disk with the
 	 * buffer still flagged dirty. Scoped per file, so a multi-file save can still stop between
 	 * files.
@@ -1726,10 +1819,9 @@ open class EditorHandlerActivity :
 					frag.save()
 				} catch (err: IllegalStateException) {
 					// The only IllegalStateException [CodeEditorView.save] can raise is its
-					// `binding` getter's "Binding has been destroyed", and the two calls that
-					// go through it - markUnmodified() and notifySaved() - both run *after* the
-					// write (the write section itself uses the nullable `_binding?`). So a tab
-					// closed mid-save loses its bookkeeping, not its bytes.
+					// `binding` getter's "Binding has been destroyed". notifySaved() goes through
+					// it *after* the write, so a tab closed mid-save loses its bookkeeping, not
+					// its bytes.
 					log.warn("Editor for {} was disposed after its write completed", fileName, err)
 					return@withContext if (savedFile.exists()) {
 						FileSaveOutcome.WRITTEN
@@ -1761,7 +1853,8 @@ open class EditorHandlerActivity :
 				// meanwhile - leaving Save greyed out over a dirty buffer.
 				editorViewModel.areFilesModified = hasUnsavedFiles()
 
-				// set tab as unmodified
+				// set tab as unmodified, unless it was edited again since the write
+				if (frag.isModified) return@withContext
 				val tabPosition = getTabPositionForFileIndex(findIndexOfEditorByFile(savedFile))
 				if (tabPosition < 0) return@withContext
 				val tab = content.tabs.getTabAt(tabPosition) ?: return@withContext
@@ -1806,7 +1899,7 @@ open class EditorHandlerActivity :
 		// close, under-reporting loses the buffer.
 		contentOrNull ?: return editorViewModel.areFilesModified
 		return files.any { file ->
-			getEditorForFile(file)?.isModified == true && file.extension.lowercase() !in ARCHIVE_EXTENSIONS
+			getEditorForFile(file)?.isModified == true && !file.isArchive
 		}
 	}
 
@@ -1879,7 +1972,8 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(index, runAfter)
+				// Looked up again: a reload can close another tab while the dialog is open.
+				closeFile(findIndexOfEditorByFile(opened), runAfter)
 			}
 			return
 		}
@@ -2303,52 +2397,67 @@ open class EditorHandlerActivity :
 		}
 	}
 
-	private fun updateTabs() {
-		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
-			val dupliCount = mutableMapOf<String, Int>()
-			val names = MutableIntObjectMap<Pair<String, Int>>()
-			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
+	private class FileTab(
+		val tab: TabLayout.Tab,
+		val file: File,
+		val editor: CodeEditorView?,
+	)
 
-			files.forEach {
-				var count = dupliCount[it.name] ?: 0
-				dupliCount[it.name] = ++count
-				nameBuilder.addPath(it, it.path)
+	/** Sets each file tab's name and icon. Main thread only. */
+	private fun updateTabs() {
+		// An update still running would put back names from before this change.
+		tabUpdate?.cancel()
+		val content = contentOrNull ?: return
+
+		// Read here, not in the background, so that each tab is paired with its own file.
+		val files = editorViewModel.getOpenedFiles()
+		val fileTabs =
+			(0 until content.tabs.tabCount).mapNotNull { position ->
+				val fileIndex = getFileIndexForTabPosition(position)
+				val file = files.getOrNull(fileIndex) ?: return@mapNotNull null
+				val tab = content.tabs.getTabAt(position) ?: return@mapNotNull null
+				FileTab(tab, file, getEditorAtIndex(fileIndex))
 			}
 
-			for (tabPos in 0 until content.tabs.tabCount) {
-				if (isPluginTab(tabPos)) continue
-				val fileIndex = getFileIndexForTabPosition(tabPos)
-				if (fileIndex < 0) continue
-				val file = files.getOrNull(fileIndex) ?: continue
-				val count = dupliCount[file.name] ?: 0
+		tabUpdate =
+			editorActivityScope.launch {
+				val dupliCount = mutableMapOf<String, Int>()
+				val nameBuilder = UniqueNameBuilder<File>("", File.separator)
 
-				val isModified = getEditorAtIndex(fileIndex)?.isModified ?: false
-				var name = if (count > 1) nameBuilder.getShortPath(file) else file.name
-				if (isModified) {
-					name = "*$name"
+				files.forEach {
+					var count = dupliCount[it.name] ?: 0
+					dupliCount[it.name] = ++count
+					nameBuilder.addPath(it, it.path)
 				}
 
-				names[tabPos] = name to FileExtension.Factory.forFile(file, file.isDirectory).icon
-			}
+				val labels =
+					fileTabs.map { fileTab ->
+						val file = fileTab.file
+						val count = dupliCount[file.name] ?: 0
+						val name = if (count > 1) nameBuilder.getShortPath(file) else file.name
+						name to FileExtension.Factory.forFile(file, file.isDirectory).icon
+					}
 
-			withContext(Dispatchers.Main) {
-				val content = contentOrNull ?: return@withContext
-				names.forEach { index, (name, iconId) ->
-					val tab = content.tabs.getTabAt(index) ?: return@forEach
-					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)
-					tab.text = name
-					tab.view.setOnLongClickListener {
-						TooltipManager.showIdeCategoryTooltip(
-							context = this@EditorHandlerActivity,
-							anchorView = tab.view,
-							tag = TooltipTag.PROJECT_FILENAME,
-						)
-						true
+				withContext(Dispatchers.Main) {
+					val tabs = contentOrNull?.tabs ?: return@withContext
+					fileTabs.zip(labels).forEach { (fileTab, label) ->
+						val tab = fileTab.tab
+						// Closing every file removes the tabs without a new update.
+						if (tabs.getTabAt(tab.position) !== tab) return@forEach
+						val (name, iconId) = label
+						tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)
+						tab.text = if (fileTab.editor?.isModified == true) "*$name" else name
+						tab.view.setOnLongClickListener {
+							TooltipManager.showIdeCategoryTooltip(
+								context = this@EditorHandlerActivity,
+								anchorView = tab.view,
+								tag = TooltipTag.PROJECT_FILENAME,
+							)
+							true
+						}
 					}
 				}
 			}
-		}
 	}
 
 	/**
@@ -2778,20 +2887,25 @@ open class EditorHandlerActivity :
 
 	// The state-rollback half of confirmProjectClose's cancelOrDecline, without its other half --
 	// re-confirming a superseding request, which shows a NEW dialog and must never run from
-	// onDestroy(), where the window it would attach to is already going away.
-	private fun declineInFlightProjectClose() {
+	// onDestroy(), where the window it would attach to is already going away. Returns what the roll-back
+	// put back on the intent, as restoreIntentToStayingProject does.
+	private fun declineInFlightProjectClose(): PendingFileRequest? {
 		confirmCloseInProgress = false
 		val abandoned = pendingCloseCallback
 		pendingCloseCallback = null
 		// Only a switch (onClosed != null) put a foreign PROJECT_PATH on the intent and moved the
-		// process-wide bookkeeping; a plain manual close has nothing to roll back, and touching the
-		// intent for one would corrupt whatever legitimate pending state it holds.
-		if (abandoned != null) {
-			restoreIntentToStayingProject()
-		}
+		// process-wide bookkeeping; a plain manual close has nothing of its own to roll back, and
+		// touching the intent for one would corrupt whatever legitimate pending state it holds. A link
+		// still resolving under a plain close's dialog can have captured state; a caller that
+		// supersedes that link restores it (see the OpenRecent shortcut in onNewIntent).
+		return if (abandoned != null) restoreIntentToStayingProject() else null
 	}
 
-	private fun restoreIntentToStayingProject() {
+	/**
+	 * Rolls back what onNewIntent captured for a switch that is not going ahead. Returns the staying
+	 * project's file request it put back on the intent, or null when it put none back.
+	 */
+	private fun restoreIntentToStayingProject(): PendingFileRequest? {
 		// Guarded here, not at the call sites. Only one of the three had this check, and the other two
 		// (cancelOrDecline and the save-failure branch) are reachable with no capture: onNewIntent and
 		// switchToProject answer "is this a switch?" with different predicates -- the former via
@@ -2801,7 +2915,7 @@ open class EditorHandlerActivity :
 		// capture taken, the `restore == null` arm below drains the staying project's own
 		// carried-forward file request, destroying a navigation it was never asked to touch.
 		if (!capturedPendingFileRequestBeforeSwitch) {
-			return
+			return null
 		}
 		// Reset unconditionally, before the blank-path bail below: a blank projectDirPath (e.g. a
 		// post-process-death recreate with no PROJECT_PATH) must not leave these permanently set --
@@ -2817,7 +2931,7 @@ open class EditorHandlerActivity :
 		// The snapshot taken when the switch was detected, not the live global: on the plain-switch
 		// path the global already holds the NEW project by the time this runs.
 		val stayingProjectPath = staying ?: IProjectManager.getInstance().projectDirPath
-		if (stayingProjectPath.isBlank()) return
+		if (stayingProjectPath.isBlank()) return null
 
 		// Roll the process-wide bookkeeping back too, not just the intent. MainActivity.openProject
 		// writes both of these before this dialog can be answered, so a decline otherwise leaves the
@@ -2836,6 +2950,7 @@ open class EditorHandlerActivity :
 		// then the staying project's still-pending request, if any, is re-armed over it.
 		drainPendingFileRequest()
 		restore?.let { armPendingFileRequest(intent, it) }
+		return restore
 	}
 
 	private fun confirmProjectClose(onClosed: (() -> Unit)? = null) {
@@ -3081,6 +3196,91 @@ open class EditorHandlerActivity :
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 
+		// A launcher shortcut (ADFA-3010) arrives here when a project is open, because starting
+		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
+		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
+		// not called, so a No leaves this activity's own intent exactly as it was.
+		ShortcutRequest
+			.from(this, intent)
+			?.let { request ->
+				// The newest request wins: a deep link still resolving must not replace this one's close
+				// callback when its lookup finishes (see the identity checks in the deep-link path).
+				latestDeepLinkRequest = null
+				// As the wildcard path does: roll back what a named link still resolving had captured, unless
+				// a close dialog is up, which then owns the capture, or a close is committed (see there).
+				// The roll-back puts the staying project's own file request back on the intent; each branch
+				// below says what becomes of it.
+				var restoredRequest =
+					if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject() else null
+				when (request) {
+					// The existing project-switch path: asks with the close-project dialog, which also
+					// deals with unsaved files, and does nothing when that project is already open.
+					is ShortcutRequest.OpenRecent -> {
+						// Compared against the project that stays open: while a switch awaits its confirmation the
+						// global path already names the project being switched to, and the captured path is the
+						// one that is still open.
+						val stayingPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath
+						// The newest request wins: a close dialog still waiting for an answer proposes leaving the
+						// project this shortcut asks for (to switch, to create or list projects, or a plain
+						// close), so that close is declined (rolling back a switch's bookkeeping) and the dialog
+						// goes. Left up, confirming it opened the older target over the project just asked for.
+						// dismiss() runs no cancel listener, so no dialog for a superseding request follows.
+						// Not handled: once "Save and close" is tapped and its save is still running, the older
+						// target still opens; replacing it there would ask again to close A if the save fails.
+						if (confirmCloseInProgress && !closeDialogAnswered && request.location == stayingPath) {
+							// A plain close has no callback, so the decline restores nothing, but a deep link
+							// still resolving under its dialog may have captured the staying project's state and
+							// is now superseded. The second roll-back is a no-op when nothing was captured.
+							restoredRequest = declineInFlightProjectClose() ?: restoreIntentToStayingProject()
+							activeProjectCloseDialog?.dismiss()
+							activeProjectCloseDialog = null
+						}
+						if (request.location == stayingPath) {
+							// The staying project's own file request, from either roll-back. Its sync may have
+							// finished while the request was captured, so postProjectInit will not apply it;
+							// switchToProject applies and drains it if the project is ready, and leaves it armed
+							// for postProjectInit if it is still syncing.
+							switchToProject(request.location, restoredRequest, previousProjectPath = stayingPath)
+						} else {
+							dropRestoredRequestIfSynced(restoredRequest)
+							switchToProject(request.location, null, previousProjectPath = stayingPath)
+						}
+					}
+
+					// These leave the project, so the user is asked first. The screen opens once this
+					// activity is destroyed, through the same hand-off as a project switch.
+					ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList -> {
+						dropRestoredRequestIfSynced(restoredRequest)
+						val handOff = {
+							pendingDeepLinkOpen.arm(
+								handoffOwner,
+								DeepLinkOpenRequest(projectRoot = "", fileRequest = null, shortcut = request),
+							)
+						}
+						when {
+							// A close the user already confirmed is under way and its finish() is pending:
+							// replace the hand-off it armed. Calling finish() here would cancel the floating
+							// tabs' save that is still running before it.
+							closeCommitted -> {
+								handOff()
+							}
+
+							// With no content left there is no dialog to show, and confirmProjectClose would
+							// silently do nothing, so the hand-off is armed and this activity finishes.
+							contentOrNull == null -> {
+								handOff()
+								finish()
+							}
+
+							else -> {
+								confirmProjectClose(handOff)
+							}
+						}
+					}
+				}
+				return
+			}
+
 		val deepLinkRequest =
 			IntentCompat.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)
 
@@ -3187,7 +3387,11 @@ open class EditorHandlerActivity :
 			// "superseded" without restoring anything, so nothing else ever clears the capture and the
 			// next real switch would skip its own. Roll it back here. When a close dialog is already up
 			// for that switch it owns the capture, and its cancel or confirm path is what resolves it.
-			if (!confirmCloseInProgress) restoreIntentToStayingProject()
+			// Once a close is committed nothing is rolled back either: "Save and close" has already reset
+			// confirmCloseInProgress, and the roll-back would point the project manager and
+			// lastOpenedProject back at the project being left while the confirmed switch still opens, with
+			// bookkeeping it already recorded, so a cold start would reopen the old project.
+			if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject()
 			openInCurrentProject(request)
 			return
 		}
@@ -3263,7 +3467,10 @@ open class EditorHandlerActivity :
 	 */
 	private fun openInCurrentProject(request: DeepLinkRequest) {
 		val projectPath = IProjectManager.getInstance().projectDirPath
-		if (isFinishing || projectPath.isBlank() || contentOrNull == null) {
+		// closeCommitted: the user confirmed closing this project and its files are already closed, but
+		// finish() is still waiting on the floating tabs. Opening a file there would show it for a moment
+		// in an editor about to go away, so it is treated like an editor that is finishing.
+		if (isFinishing || closeCommitted || projectPath.isBlank() || contentOrNull == null) {
 			analyticsManager.trackDeepLink(
 				DeepLinkMetric(request.depth(), DeepLinkOutcome.NO_PROJECT_OPEN, selector = request.selector()),
 			)
@@ -3360,7 +3567,14 @@ open class EditorHandlerActivity :
 			// same-project no-op when it isn't. Superseding the earlier pending open (last request
 			// wins, matching handlePlainProjectSwitch's own reasoning) is unconditionally correct
 			// here since this instance can't do anything else with a new request anyway.
-			isFinishing -> {
+			//
+			// closeCommitted covers the window before that: the user confirmed a close (a project switch
+			// is already armed) but the deferred finish() has not run yet, because the floating tabs are
+			// still being closed. A same-project request there used to take the no-op branch below and
+			// leave the earlier switch armed, so it opened over the project just asked for; a different
+			// project got a fresh close dialog on an editor that is already closing. The newest request
+			// replaces the armed one instead, and the hand-off opens it once this instance is destroyed.
+			isFinishing || closeCommitted -> {
 				pendingDeepLinkOpen.arm(
 					handoffOwner,
 					DeepLinkOpenRequest(
@@ -3467,6 +3681,18 @@ open class EditorHandlerActivity :
 			// carried-forward value, so this branch needs no drain.
 			fileRequest?.let { armPendingFileRequest(intent, it) }
 		}
+	}
+
+	/**
+	 * For a shortcut that leaves the open project: drops [restored], the project's own file request that
+	 * the shortcut's roll-back put back on the intent, if the project's sync has finished. postProjectInit
+	 * has then already run, so the request would wait for a later, unrelated sync and jump there; the
+	 * shortcut is the newer request. It is dropped even if the user then cancels the close and stays.
+	 * While the project still syncs the request stays armed, as a declined switch leaves it, so
+	 * postProjectInit applies it if the user stays.
+	 */
+	private fun dropRestoredRequestIfSynced(restored: PendingFileRequest?) {
+		if (restored != null && IProjectManager.getInstance().workspace != null) drainPendingFileRequest()
 	}
 
 	/**
