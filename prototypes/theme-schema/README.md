@@ -7,7 +7,7 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 | `functions.sql` | JavaScript functions (sqlite-js): name check, file metadata |
 | `schema.sql` | Tables of `theme.db` |
 | `indexes.sql` | Indexes, all unique |
-| `triggers.sql` | Validation on insert and update, and the last-modified stamp |
+| `triggers.sql` | Validation on insert and update |
 | `connection.sql` | TEMP objects that read files: the `AssetDetail` view and file type checks |
 | `theme-items.md` | Draft list of what a theme can change in release 1 |
 | `theme-recovery.md` | For users: getting out of an unreadable theme |
