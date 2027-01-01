@@ -382,6 +382,30 @@ class PhoneGesturesTest {
 		controller.toSettingsAndBack()
 		page.press(R.id.secondary)
 		assertThat(page.text(R.id.text)).endsWith(string(ResR.string.phone_gestures_give_up))
+		assertThat(page.text(R.id.secondary)).isEqualTo(string(ResR.string.phone_gestures_test_title))
+	}
+
+	@Test
+	fun `a search from the first of two steps goes on to the second, whether it found the switch or not`() {
+		// No switch of this phone can be read, as where the maker renamed them.
+		phone("OPPO")
+		for (found in listOf(true, false)) {
+			val controller = steps()
+			val page = controller.get()
+			controller.toSettingsAndBack()
+			page.press(R.id.secondary)
+			page.press(R.id.secondary)
+			assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_turn_off_all))
+			controller.toSettingsAndBack()
+			if (!found) {
+				page.press(R.id.secondary)
+				assertThat(page.text(R.id.secondary)).isEqualTo(string(ResR.string.phone_gestures_next))
+			}
+
+			page.press(if (found) R.id.primary else R.id.secondary)
+			assertThat(page.text(R.id.step)).isEqualTo(string(ResR.string.phone_gestures_step, 2, 3))
+			assertThat(page.text(R.id.title)).isEqualTo(string(ResR.string.phone_gestures_turn_off_split))
+		}
 	}
 
 	@Test

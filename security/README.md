@@ -381,8 +381,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   its pages asks for one thing, and each place in the phone's settings (`PhoneGestures.Fix`) is a page of its own,
   since the settings cover the app and the user must remember the steps. Back from there the app reads the maker's
   switches again and says whether the step is done; it stores no progress, and asks where it cannot read them. The
-  test at the end has the last word. "I cannot find the switch" leads to a search of the settings. After a rehearsal
-  in which the phone took the tap, the page with the icon leads here.
+  test at the end has the last word. "I cannot find the switch" leads to a search of the settings, and from there
+  to the next step. After a rehearsal in which the phone took the tap, the page with the icon leads here.
   Tested phones that take the touch: OPPO CPH2471 (ColorOS 12.1, on by default there) and OnePlus 6T (OxygenOS 11, off
   as found). An itel A667L waits for the swipe, so it has no problem. The other makers' steps come from help
   pages and are marked as not tried. The pictures were taken on the two tested phones, without the

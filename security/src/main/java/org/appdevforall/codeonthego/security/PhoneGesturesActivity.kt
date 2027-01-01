@@ -237,7 +237,11 @@ class PhoneGesturesActivity :
 		}
 	}
 
-	private fun afterFix(): Int = if (page in 0 until fixes.lastIndex) page + 1 else TEST
+	/** A search belongs to the step it was opened from, so the step after that one is next. */
+	private fun afterFix(): Int {
+		val last = pages.lastOrNull { it in fixes.indices } ?: return TEST
+		return if (last < fixes.lastIndex) last + 1 else TEST
+	}
 
 	private fun showSteps(fix: PhoneGestures.Fix) {
 		val search = fix === PhoneGestures.SEARCH
@@ -257,7 +261,9 @@ class PhoneGesturesActivity :
 		}
 		if (trip == Trip.NOT_YET) return
 		if (search) {
-			button(R.id.secondary, ResR.string.phone_gestures_test_title) { open(TEST) }
+			val next = afterFix()
+			val label = if (next == TEST) ResR.string.phone_gestures_test_title else ResR.string.phone_gestures_next
+			button(R.id.secondary, label) { open(next) }
 		} else {
 			button(R.id.secondary, ResR.string.phone_gestures_cannot_find) { open(SEARCH) }
 		}
