@@ -2,6 +2,7 @@ package io.requery.android.sqlite;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.fail;
 
 import android.content.Context;
 import android.database.Cursor;
@@ -55,6 +56,23 @@ public class CollationsTest {
 			db.execSQL("INSERT INTO t VALUES (?)", new Object[]{name});
 		}
 		return db;
+	}
+
+	/**
+	 * Fails with the first differences only: the test runner cuts off a message that holds both lists.
+	 */
+	private static void assertSame(String what, List<String> androids, List<String> ours) {
+		assertEquals(what + ": number of rows", androids.size(), ours.size());
+		int count = 0;
+		StringBuilder differences = new StringBuilder();
+		for (int i = 0; i < androids.size(); i++) {
+			if (!androids.get(i).equals(ours.get(i)) && ++count <= 10) {
+				differences.append("\nAndroid's: ").append(androids.get(i)).append("   ours: ").append(ours.get(i));
+			}
+		}
+		if (count > 0) {
+			fail(what + ": " + count + " of " + androids.size() + " rows differ" + differences);
+		}
 	}
 
 	private static SQLiteDatabase ours(Locale locale) {
@@ -210,7 +228,7 @@ public class CollationsTest {
 		try {
 			for (String sql : new String[]{COMPARE_ALL, SORT}) {
 				String query = String.format(Locale.ROOT, sql, collation);
-				assertEquals(collation + " in " + locale, strings(theirs.rawQuery(query, null)), strings(db.rawQuery(query, null)));
+				assertSame(collation + " in " + locale, strings(theirs.rawQuery(query, null)), strings(db.rawQuery(query, null)));
 			}
 		} finally {
 			db.close();
