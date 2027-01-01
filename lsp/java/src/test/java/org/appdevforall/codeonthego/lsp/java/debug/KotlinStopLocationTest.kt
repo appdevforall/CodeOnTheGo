@@ -61,7 +61,7 @@ class KotlinStopLocationTest {
 		val file = sources.newFolder("com", "example").resolve("Plain.kt").apply { writeText("package com.example\n") }
 		openProjectWithSources()
 
-		val location = stop(type("Plain.kt", "Java"), "com/example/Plain.kt", line = 7).asLspLocation()
+		val location = stop(type("Java" to "com/example/Plain.kt"), "com/example/Plain.kt", line = 7).asLspLocation()
 
 		assertThat(location.source.path).isEqualTo(file.absolutePath)
 		assertThat(location.source.name).isEqualTo("Plain.kt")
@@ -70,19 +70,20 @@ class KotlinStopLocationTest {
 
 	@Test
 	fun `a Kotlin class is recognized with and without inlined code`() {
-		assertThat(type("Inlined.kt", "Kotlin", "KotlinDebug", "Java").isKotlinType).isTrue()
-		assertThat(type("Plain.kt", "Java").isKotlinType).isTrue()
+		// The Kotlin stratum's path names a class, without a file extension.
+		assertThat(type("Kotlin" to "com/example/Inlined", "Java" to "com/example/Inlined.kt").isKotlinType).isTrue()
+		assertThat(type("Java" to "com/example/Plain.kt").isKotlinType).isTrue()
 	}
 
 	@Test
 	fun `a Java class is not a Kotlin class`() {
-		assertThat(type("MainActivity.java", "Java").isKotlinType).isFalse()
+		assertThat(type("Java" to "com/example/MainActivity.java").isKotlinType).isFalse()
 	}
 
 	@Test
 	fun `a class that can't name its source is not a Kotlin class`() {
-		assertThat(type({ throw AbsentInformationException() }, "Java").isKotlinType).isFalse()
-		assertThat(type({ throw ObjectCollectedException() }, "Java").isKotlinType).isFalse()
+		assertThat(fake<ReferenceType> { _, _ -> throw AbsentInformationException() }.isKotlinType).isFalse()
+		assertThat(fake<ReferenceType> { _, _ -> throw ObjectCollectedException() }.isKotlinType).isFalse()
 	}
 
 	private fun openProjectWithSources() {
@@ -90,19 +91,12 @@ class KotlinStopLocationTest {
 		ProjectManagerImpl.getInstance().workspace = mockk(relaxed = true) { every { subProjects } returns listOf(module) }
 	}
 
-	private fun type(
-		sourceName: String,
-		vararg strata: String,
-	): ReferenceType = type({ sourceName }, *strata)
-
-	private fun type(
-		sourceName: () -> String,
-		vararg strata: String,
-	): ReferenceType =
-		fake { method ->
+	/** A class with these source paths by stratum. */
+	private fun type(vararg paths: Pair<String, String>): ReferenceType =
+		fake { method, stratum ->
 			when (method) {
-				"availableStrata" -> strata.toList()
-				"sourceName" -> sourceName()
+				"availableStrata" -> paths.map { it.first }
+				"sourcePaths" -> listOf(paths.toMap().getValue(stratum as String))
 				else -> error("Unexpected call: $method")
 			}
 		}
@@ -113,7 +107,7 @@ class KotlinStopLocationTest {
 		sourcePath: String,
 		line: Int,
 	): Location =
-		fake { method ->
+		fake { method, _ ->
 			when (method) {
 				"declaringType" -> type
 				"sourcePath" -> sourcePath
@@ -124,6 +118,8 @@ class KotlinStopLocationTest {
 			}
 		}
 
-	private inline fun <reified T> fake(crossinline answer: (method: String) -> Any?): T =
-		Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> answer(method.name) } as T
+	private inline fun <reified T> fake(crossinline answer: (method: String, argument: Any?) -> Any?): T =
+		Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, arguments ->
+			answer(method.name, arguments?.firstOrNull())
+		} as T
 }

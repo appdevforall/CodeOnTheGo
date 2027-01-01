@@ -18,14 +18,7 @@ private val FAKE_SOURCE_NAME = SourceMapper.FAKE_FILE_NAME
  * can't tell: the compiler writes it only into a class that has inlined code.
  */
 val ReferenceType.isKotlinType: Boolean
-	get() =
-		try {
-			isKotlinSource(sourceName())
-		} catch (err: AbsentInformationException) {
-			false
-		} catch (err: ObjectCollectedException) {
-			false
-		}
+	get() = sourcePathOrNull()?.let(::isKotlinSource) == true
 
 /**
  * This type's source path, or null when it has no debug info or has been unloaded.
