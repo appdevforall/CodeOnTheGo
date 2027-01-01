@@ -1294,7 +1294,7 @@ class StatementBreakpointsTest {
 		messages.kept += "of a statement before"
 		hook.run("SELECT 1")
 		messages.kept += "compiled"
-		hook.running = { messages.kept += "ran" }
+		hook.running = { messages.kept += listOf("compiled", "ran") }
 		val app = onAppThread { hook.run(update) }
 		val before = awaitPaused().single()
 		assertThat(before.messages).containsExactly("compiled")
@@ -1313,6 +1313,14 @@ class StatementBreakpointsTest {
 		assertThat(awaitPaused().single().messages).containsExactly("compiled", "ran").inOrder()
 		breakpoints.resumeAll()
 		assertThat(failing.finishes()).isTrue()
+
+		// SQLite can say the same again, and much.
+		messages.kept += "compiled"
+		hook.running = { messages.kept += listOf("compiled") + (1..8).map { "line $it" } }
+		val much = onAppThread { hook.run(update) }
+		assertThat(awaitPaused().single().messages).isEqualTo((1..8).map { "line $it" })
+		breakpoints.resumeAll()
+		assertThat(much.finishes()).isTrue()
 		messages.kept += "syntax error"
 		val wrong = onAppThread { notCompiled("SELECT * FROM foo") }
 		assertThat(awaitPaused().single().messages).containsExactly("syntax error")

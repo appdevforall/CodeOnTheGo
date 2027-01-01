@@ -1208,7 +1208,14 @@ class StatementBreakpoints(
 			pause?.let(::applyArray)
 		} finally {
 			// Aborting the transaction has ended it too.
-			if (start.undo && pause?.aborts != true) endUndo(sqlite3, pause?.undoes == true)
+			if (start.undo && pause?.aborts != true) {
+				try {
+					endUndo(sqlite3, pause?.undoes == true)
+				} finally {
+					// Not the next statement's
+					messages?.take()
+				}
+			}
 		}
 	}
 
@@ -1232,7 +1239,7 @@ class StatementBreakpoints(
 				outcome = outcome,
 				ranMs = ranMs,
 				canUndo = start.undo,
-				messages = statement.messages + said,
+				messages = (statement.messages + said).distinct().takeLast(MAX_MESSAGES),
 			)
 		return if (match != null) stopAfterwards(ended, match, sqlite3) else stopAsAsked(ended, run!!, sqlite3)
 	}
@@ -1675,6 +1682,9 @@ class StatementBreakpoints(
 	companion object {
 		/** How long after [restore] a match waits for a client. Less than the 10 s after which Android can kill an app that is starting. */
 		const val CLIENT_WAIT_MS = 5_000L
+
+		/** How many of [PausedStatement.messages] are kept, as in sqlitedbg_jni.c. */
+		private const val MAX_MESSAGES = 8
 
 		/** How many statements the record keeps. */
 		const val MAX_RECORDED = 100

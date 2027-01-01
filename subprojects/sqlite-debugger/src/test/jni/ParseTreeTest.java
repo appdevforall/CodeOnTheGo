@@ -311,6 +311,22 @@ public class ParseTreeTest {
 		} catch (DebugEngineException e) {
 			check(e.getMessage().contains("nope"), "the debugger gets the error: " + e.getMessage());
 		}
+		for (boolean expression : new boolean[]{true, false}) {
+			try {
+				if (expression)
+					NativeBridge.evaluate(app, "SELECT nope", new Object[0]);
+				else
+					NativeBridge.query(srv, "SELECT FROM", new Object[0], null, 0, 1, 9, 9, 99, Long.MAX_VALUE / 2);
+				check(false, "a mistake was accepted");
+			} catch (DebugEngineException e) {
+				check(true, "");
+			}
+		}
+		try {
+			NativeBridge.tableAccess(app, "SELECT FROM");
+		} catch (DebugEngineException e) {
+			check(true, "either is fine: only the log matters");
+		}
 		check(Files.size(log) == 0, "the app's log has nothing of it: " + Files.readAllLines(log));
 		Helper.exec(app, "SELECT early");
 		check(NativeBridge.takeMessages() == null, "none are kept before it is asked for");
