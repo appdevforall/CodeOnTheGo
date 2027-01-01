@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.lsp.util;
 
 import androidx.annotation.NonNull;
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -136,5 +137,27 @@ public class DiagnosticUtil {
 		}
 
 		return result;
+	}
+
+	/**
+	 * The marks to draw in the editor for the given diagnostics, in the same order.
+	 *
+	 * Items without a mark (INFO, such as an unused variable) are left out: the editor stops drawing at the first region that has no colour, and hides the marks of all errors after it.
+	 *
+	 * @param diagnostics
+	 *            The diagnostics, sorted by position.
+	 * @return The regions that have a colour.
+	 */
+	@NonNull
+	public static List<DiagnosticRegion> toVisibleRegions(@NonNull List<DiagnosticItem> diagnostics) {
+		final var regions = new ArrayList<DiagnosticRegion>(diagnostics.size());
+		for (final var diagnostic : diagnostics) {
+			final var region = diagnostic.asDiagnosticRegion();
+			if (region.severity != DiagnosticRegion.SEVERITY_NONE) {
+				regions.add(region);
+			}
+		}
+
+		return regions;
 	}
 }

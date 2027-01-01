@@ -40,6 +40,7 @@ import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.lang.Language
+import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.util.IntPair
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorRenderer
@@ -79,8 +80,10 @@ import org.appdevforall.codeonthego.editor.schemes.IDEColorSchemeProvider
 import org.appdevforall.codeonthego.editor.snippets.AbstractSnippetVariableResolver
 import org.appdevforall.codeonthego.editor.snippets.FileVariableResolver
 import org.appdevforall.codeonthego.editor.snippets.WorkspaceVariableResolver
+import org.appdevforall.codeonthego.editor.utils.ContentSnapshot
 import org.appdevforall.codeonthego.editor.utils.EditorAccessibilitySegments
 import org.appdevforall.codeonthego.editor.utils.getOperatorRangeAt
+import org.appdevforall.codeonthego.editor.utils.snapshot
 import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.ColorSchemeInvalidatedEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
@@ -165,12 +168,10 @@ open class IDEEditor
 		private val documentChangeMutex = Mutex()
 		internal var isModified = false
 
-		// Length and content hash of the content the last time the file was loaded or saved.
-		// Used to detect when edits (e.g. undoing every change) return the content to its
-		// saved state, so the modified indicator can be cleared. The length is compared first
-		// as an O(1) guard so the content hash is only computed when the lengths match.
-		private var savedContentLength = 0
-		private var savedContentHash = 0L
+		// The content the last time the file was loaded or saved. Used to detect when edits
+		// (e.g. undoing every change) return the content to its saved state, so the modified
+		// indicator can be cleared.
+		private var savedText: ContentSnapshot? = null
 
 		private val selectionChangeHandler = Handler(Looper.getMainLooper())
 		private var selectionChangeRunner: Runnable? =
@@ -248,8 +249,6 @@ open class IDEEditor
 			private const val TAG = "TrackpadScrollDebug"
 			private const val SELECTION_CHANGE_DELAY = 500L
 			private const val LARGE_FILE_LINE_THRESHOLD = 10000
-			private const val FNV_OFFSET_BASIS = -3750763034362895579L
-			private const val FNV_PRIME = 1099511628211L
 			internal val log = LoggerFactory.getLogger(IDEEditor::class.java)
 
 			/**
@@ -1148,7 +1147,23 @@ open class IDEEditor
 		 */
 		open fun markUnmodified() {
 			this.isModified = false
-			snapshotSavedContent()
+			savedText = text.snapshot()
+		}
+
+		/**
+		 * Marks [saved] as the text on disk. [content] is where it was taken from: if that changed
+		 * since, or the editor now shows another text, the editor is still modified.
+		 */
+		fun markSaved(
+			content: Content,
+			saved: ContentSnapshot,
+		) {
+			savedText = saved
+			if (text === content && content.documentVersion == saved.version) {
+				isModified = false
+			} else {
+				refreshModifiedState()
+			}
 		}
 
 		/**
@@ -1165,27 +1180,7 @@ open class IDEEditor
 		 * match - i.e. when the edits may have restored the saved state.
 		 */
 		private fun refreshModifiedState() {
-			val content = text
-			isModified = content.length != savedContentLength ||
-				computeContentHash(content) != savedContentHash
-		}
-
-		private fun snapshotSavedContent() {
-			val content = text
-			savedContentLength = content.length
-			savedContentHash = computeContentHash(content)
-		}
-
-		/**
-		 * Computes a 64-bit FNV-1a hash of the given content.
-		 * Suitable for fast change detection.
-		 */
-		private fun computeContentHash(content: CharSequence): Long {
-			var hash = FNV_OFFSET_BASIS
-			for (i in content.indices) {
-				hash = (hash xor content[i].code.toLong()) * FNV_PRIME
-			}
-			return hash
+			isModified = savedText?.matches(text) != true
 		}
 
 		/**
@@ -1750,12 +1745,14 @@ open class IDEEditor
 					Position(start.line, start.column, start.index),
 					Position(end.line, end.column, end.index),
 				)
-			val changedText = event.changedText.toString()
+			val newText = text.toString()
+			// A replaced text is the whole file, so share one copy: two can exhaust the memory (ADFA-7479).
+			val changedText = if (type == ChangeType.NEW_TEXT) newText else event.changedText.toString()
 			val changeEvent =
 				DocumentChangeEvent(
 					file,
 					changedText,
-					text.toString(),
+					newText,
 					fileVersion.incrementAndGet(),
 					type,
 					changeDelta,

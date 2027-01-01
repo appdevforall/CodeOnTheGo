@@ -123,6 +123,23 @@ public class BuildTest {
 	}
 
 	@Test
+	public void fts4UsesAndroidsQuerySyntax() {
+		// Without requery's SQLITE_ENABLE_FTS3_PARENTHESIS, as in Android's SQLite: -word excludes, and AND and
+		// NOT are words to search for
+		SQLiteDatabase db = SQLiteDatabase.create(null);
+		try {
+			db.execSQL("CREATE VIRTUAL TABLE t USING fts4(x)");
+			db.execSQL("INSERT INTO t (x) VALUES ('apple'), ('apple banana'), ('apple not banana')");
+			String matches = "SELECT group_concat(x, '|') FROM t WHERE t MATCH ";
+			assertEquals("apple", queryString(db, matches + "'apple -banana'"));
+			assertEquals("apple not banana", queryString(db, matches + "'apple NOT banana'"));
+			assertEquals("0", queryString(db, "SELECT count(*) FROM t WHERE t MATCH 'apple AND banana'"));
+		} finally {
+			db.close();
+		}
+	}
+
+	@Test
 	public void mathFunctionsAreBuiltIn() {
 		SQLiteDatabase db = SQLiteDatabase.create(null);
 		try (Cursor c = db.rawQuery("SELECT sqrt(4), pi(), pow(2, 10), ln(1)", null)) {

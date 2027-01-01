@@ -14,11 +14,13 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.MainActivity
+import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.databinding.FragmentCloneRepositoryBinding
 import org.appdevforall.codeonthego.dnd.handleGitUrlDrop
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
 import org.appdevforall.codeonthego.utils.forEachViewRecursively
@@ -27,6 +29,7 @@ import org.appdevforall.codeonthego.viewmodel.MainViewModel
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.io.File
+import org.appdevforall.codeonthego.resources.R as ResR
 
 class CloneRepositoryFragment : BaseFragment() {
 	private var binding: FragmentCloneRepositoryBinding? = null
@@ -131,6 +134,10 @@ class CloneRepositoryFragment : BaseFragment() {
 	private fun FragmentCloneRepositoryBinding.cloneRepo() {
 		val url = repoUrl.text.toString()
 		val path = localPath.text.toString()
+		if (!WipeProjectScope.allows(File(path))) {
+			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
+			return
+		}
 		val mUsername = if (authCheckbox.isChecked) username.text.toString() else null
 		val mPassword = if (authCheckbox.isChecked) password.text.toString() else null
 

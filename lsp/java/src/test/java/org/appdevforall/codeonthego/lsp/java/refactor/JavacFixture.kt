@@ -1,13 +1,17 @@
 package org.appdevforall.codeonthego.lsp.java.refactor
 
+import com.itsaky.androidide.javac.config.JavacConfigProvider
 import jdkx.tools.JavaFileManager
 import jdkx.tools.JavaFileObject
 import jdkx.tools.SimpleJavaFileObject
+import jdkx.tools.StandardJavaFileManager
+import jdkx.tools.StandardLocation
 import openjdk.source.tree.CompilationUnitTree
 import openjdk.source.util.JavacTask
 import openjdk.source.util.Trees
 import openjdk.tools.javac.api.JavacTool
 import org.appdevforall.codeonthego.lsp.refactor.RewriteSpan
+import java.io.File
 import java.net.URI
 
 /**
@@ -33,7 +37,7 @@ class JavacFixture(
 
 	init {
 		val tool = JavacTool.create()
-		fileManager = tool.getStandardFileManager(null, null, null)
+		fileManager = platformFileManager(tool)
 		val source =
 			object : SimpleJavaFileObject(URI.create("string:///$fileName"), JavaFileObject.Kind.SOURCE) {
 				override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = text
@@ -157,7 +161,7 @@ fun compiles(source: String): Boolean {
 		}
 	val diagnostics = mutableListOf<String>()
 	// Nothing here outlives analyze(), so the manager is scoped to the probe rather than leaked per call.
-	tool.getStandardFileManager(null, null, null).use { fileManager ->
+	platformFileManager(tool).use { fileManager ->
 		val task =
 			tool.getTask(
 				null,
@@ -171,4 +175,28 @@ fun compiles(source: String): Boolean {
 	}
 	if (diagnostics.isNotEmpty()) println("  compile errors: $diagnostics")
 	return diagnostics.isEmpty()
+}
+
+/**
+ * A file manager whose platform classes are android.jar's, with modules off, as `CompileBatch` sets
+ * up an Android module.
+ *
+ * The bundled javac reads class files only up to Java 17. With modules on it takes the platform from
+ * the running JVM's system image, which on the Java 21 test JVM it cannot read ("Unable to find
+ * package java.lang"), and every case fails before it starts (ADFA-7727). android.jar's classes
+ * are Java 8 class files. `CompileBatch` sets the module switch itself before each compile.
+ */
+private fun platformFileManager(tool: JavacTool): StandardJavaFileManager {
+	JavacConfigProvider.disableModules()
+	return tool.getStandardFileManager(null, null, null).apply {
+		setLocation(StandardLocation.PLATFORM_CLASS_PATH, listOf(androidJar))
+	}
+}
+
+private val androidJar: File by lazy {
+	val path =
+		requireNotNull(System.getProperty("cogo.test.androidJar")) {
+			"cogo.test.androidJar is not set; lsp/java/build.gradle.kts sets it for the Gradle test task"
+		}
+	File(path).also { require(it.isFile) { "$it is not a file; install the SDK platform it names" } }
 }
