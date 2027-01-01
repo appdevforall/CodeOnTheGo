@@ -154,6 +154,7 @@ import org.appdevforall.codeonthego.utils.getOrStoreInitialPadding
 import org.appdevforall.codeonthego.utils.getStringWithAppName
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
+import org.appdevforall.codeonthego.utils.keepContentAboveKeyboard
 import org.appdevforall.codeonthego.viewmodel.ApkInstallationViewModel
 import org.appdevforall.codeonthego.viewmodel.AppLogsCoordinator
 import org.appdevforall.codeonthego.viewmodel.AppLogsViewModel
@@ -403,7 +404,6 @@ abstract class BaseEditorActivity :
 		}
 
 	private var isImeVisible = false
-	private var contentCardRealHeight: Int? = null
 	private var isDebuggerStarting = false
 		@UiThread set(value) {
 			field = value
@@ -712,25 +712,7 @@ abstract class BaseEditorActivity :
 		val isImeVisible = imeInsets.bottom > 0
 		_binding?.content?.bottomSheet?.setImeVisible(isImeVisible)
 
-		_binding?.contentCard?.apply {
-			when {
-				isImeVisible -> {
-					contentCardRealHeight?.let { baseHeight ->
-						updateLayoutParams<ViewGroup.LayoutParams> {
-							val diff = (imeInsets.bottom - systemBars.bottom).coerceAtLeast(0)
-							height = (baseHeight - diff).coerceAtLeast(0)
-						}
-					}
-				}
-
-				else -> {
-					updateLayoutParams<ViewGroup.LayoutParams> {
-						height = ViewGroup.LayoutParams.MATCH_PARENT
-					}
-					post { contentCardRealHeight = measuredHeight }
-				}
-			}
-		}
+		_binding?.contentCard?.keepContentAboveKeyboard(imeInsets, systemBars)
 
 		if (this.isImeVisible != isImeVisible) {
 			this.isImeVisible = isImeVisible
@@ -1995,7 +1977,6 @@ abstract class BaseEditorActivity :
 		val observer: OnGlobalLayoutListener =
 			object : OnGlobalLayoutListener {
 				override fun onGlobalLayout() {
-					contentCardRealHeight = binding.contentCard.height
 					content.also {
 						it.realContainer.pivotX = it.realContainer.width.toFloat() / 2f
 						it.realContainer.pivotY =
