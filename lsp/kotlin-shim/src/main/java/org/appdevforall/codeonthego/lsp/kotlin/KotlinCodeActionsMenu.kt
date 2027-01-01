@@ -17,7 +17,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.actions.NullSafetyAction
 import org.appdevforall.codeonthego.lsp.kotlin.actions.OrganizeImportsAction
 
 object KotlinCodeActionsMenu : IActionsMenuProvider {
-	internal const val KT_LANG = "kt"
+	const val KT_LANG = "kt"
 	private val KT_EXTS = listOf("kt", "kts")
 	private const val KT_LINE_COMMENT_TOKEN = "//"
 	private const val KT_CATCH_CLAUSE = "catch (e: Exception)"

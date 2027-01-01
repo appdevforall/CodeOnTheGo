@@ -6,21 +6,16 @@ import android.widget.ListView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
+import org.appdevforall.codeonthego.actions.get
 import org.appdevforall.codeonthego.actions.has
 import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.actions.newDialogBuilder
 import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
-import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
-import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolKind
-import org.appdevforall.codeonthego.indexing.jvm.JvmVisibility
-import org.appdevforall.codeonthego.indexing.jvm.dedupeKey
 import org.appdevforall.codeonthego.lsp.api.ILanguageClient
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.AbstractCompilationEnvironment
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.index.findSymbolBySimpleName
+import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
 import org.appdevforall.codeonthego.lsp.kotlin.diagnostic.DiagnosticAction
-import org.appdevforall.codeonthego.lsp.kotlin.utils.insertImport
 import org.appdevforall.codeonthego.lsp.models.CodeActionItem
 import org.appdevforall.codeonthego.lsp.models.CodeActionKind
 import org.appdevforall.codeonthego.lsp.models.Command
@@ -31,7 +26,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
-import java.nio.file.Path
 
 class AddImportAction : BaseKotlinCodeAction() {
 	companion object {
@@ -73,75 +67,9 @@ class AddImportAction : BaseKotlinCodeAction() {
 		val (env, action) = extra
 		val nioPath = data.requireFile().toPath()
 		return withContext(Dispatchers.IO) {
-			computeImportCandidates(env, nioPath, action.referenceName)
+			data.get<KotlinLanguageServer>()?.payload?.importCandidates(env, nioPath, action.referenceName)
+				?: ImportCandidates.Found(emptyMap())
 		}
-	}
-
-	/**
-	 * Resolves [referenceName] to the importable classifiers known to [env], each mapped to the edits
-	 * that import it into the file at [nioPath]. Keyed by fully-qualified name, which is what
-	 * [postExec] shows in the chooser -- so two index entries for the same class collapse into one
-	 * entry instead of duplicating it.
-	 *
-	 * Blocking: the index query is SQLite-backed and pinning the file resolves that file before handing
-	 * it over, so callers must stay off the main thread ([execAction] wraps it in [Dispatchers.IO]).
-	 */
-	internal fun computeImportCandidates(
-		env: AbstractCompilationEnvironment,
-		nioPath: Path,
-		referenceName: String,
-	): ImportCandidates {
-		/*
-		 * Resolved before the file is pinned, not inside the pin: this is a SQLite read that never
-		 * reads the file, and a pin held across it freezes live-PSI refresh for the path - every
-		 * concurrent acquirer joins the frozen instance and the refresh is only owed on release.
-		 * Materialized here too, so the index's lazy source-active filter cannot trail into the scope.
-		 *
-		 * Left unbounded deliberately: dropping a candidate here would hide an importable class from
-		 * the chooser. It stays cheap because it is an exact-name lookup on an indexed column narrowed
-		 * to classifier kinds, so the row count is the number of classes with that simple name, not a
-		 * scan. The kind restriction also keeps Kotlin from being offered a file facade, which is not
-		 * a classifier.
-		 *
-		 * The same class indexed from two JARs on the active source set is two rows here, possibly
-		 * with different visibility, so they are deduplicated below only after the visibility filter:
-		 * deduplicating first could keep a hidden copy and drop the importable one.
-		 */
-		val classifiers =
-			env.ktSymbolIndex
-				.findSymbolBySimpleName(referenceName, limit = 0, kinds = JvmSymbolKind.CLASSIFIER_KINDS)
-				.toList()
-
-		if (classifiers.isEmpty()) {
-			return ImportCandidates.Found(emptyMap())
-		}
-
-		return env.ktSymbolIndex.withLiveKtFile(nioPath) { live ->
-			if (live.isStale) {
-				// Joining another feature's scope hands over text older than the buffer, so the import
-				// insertion point computed from it would land in the wrong place.
-				logger.debug("skipping import candidates for {}: pinned text is behind the buffer", nioPath)
-				return@withLiveKtFile ImportCandidates.FileChanged
-			}
-
-			val candidates =
-				live.read { ktFile ->
-					val currentPackage = ktFile.packageFqName.asString().ifEmpty { null }
-					classifiers
-						.filter { it.isImportableFrom(currentPackage) }
-						.distinctBy { it.dedupeKey }
-						.associate { it.fqName to insertImport(ktFile, it.fqName) }
-				}
-
-			if (live.isStale) {
-				// Resolving the file and taking the read lock can both block long enough for the user to
-				// type, and nothing between here and performCodeAction re-checks the insertion point.
-				logger.debug("dropping import candidates for {}: buffer moved while computing", nioPath)
-				return@withLiveKtFile ImportCandidates.FileChanged
-			}
-
-			ImportCandidates.Found(candidates)
-		} ?: ImportCandidates.Found(emptyMap())
 	}
 
 	override fun postExec(
@@ -253,28 +181,13 @@ class AddImportAction : BaseKotlinCodeAction() {
 }
 
 /**
- * Whether [this] classifier is one a file in [currentPackage] could actually import.
- *
- * A private declaration is never importable, and a package-private one only from its own package.
- * Public, protected, and internal candidates pass through unchanged: telling them apart needs the
- * use-site module that completion's visibility checker resolves, which is not available here, so
- * this only covers the visibility distinctions that a package name settles on its own.
- */
-private fun JvmSymbol.isImportableFrom(currentPackage: String?): Boolean =
-	when (visibility) {
-		JvmVisibility.PRIVATE -> false
-		JvmVisibility.PACKAGE_PRIVATE -> packageName == currentPackage
-		JvmVisibility.PUBLIC, JvmVisibility.PROTECTED, JvmVisibility.INTERNAL -> true
-	}
-
-/**
  * The outcome of resolving import candidates.
  *
  * The two are distinct at the UI: [Found] with no entries means the reference names nothing
  * importable, while [FileChanged] means candidates were found and then discarded because the buffer
  * moved out from under the offsets they were measured against.
  */
-internal sealed interface ImportCandidates {
+sealed interface ImportCandidates {
 	/** The import edits for each candidate, keyed by fully-qualified name. */
 	data class Found(
 		val edits: Map<String, List<TextEdit>>,

@@ -55,7 +55,7 @@ class AddImportActionTest : KtLspTest() {
 		index(classSymbol("lib", "Foo"))
 		createSourceFile("Main.kt", "package p\nimport lib.Bar\nfun f(x: Foo) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "Foo").found()
+		val candidates = computeImportCandidates(env, mainPath, "Foo").found()
 
 		assertEquals(setOf("lib.Foo"), candidates.keys)
 		val edit = candidates.getValue("lib.Foo").single()
@@ -67,7 +67,7 @@ class AddImportActionTest : KtLspTest() {
 		index(classSymbol("a", "Foo"), classSymbol("b", "Foo"))
 		createSourceFile("Main.kt", "package p\nfun f(x: Foo) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "Foo").found()
+		val candidates = computeImportCandidates(env, mainPath, "Foo").found()
 
 		assertEquals(setOf("a.Foo", "b.Foo"), candidates.keys)
 		candidates.values.forEach { assertEquals(1, it.size) }
@@ -78,7 +78,7 @@ class AddImportActionTest : KtLspTest() {
 		index(classSymbol("a", "Foo"), funSymbol("b", "Foo"))
 		createSourceFile("Main.kt", "package p\nfun f(x: Foo) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "Foo").found()
+		val candidates = computeImportCandidates(env, mainPath, "Foo").found()
 
 		assertEquals(setOf("a.Foo"), candidates.keys)
 	}
@@ -94,7 +94,7 @@ class AddImportActionTest : KtLspTest() {
 		indexLibrary(classSymbol("lib", "Foo").copy(sourceId = "jarA.jar"), classSymbol("lib", "Foo").copy(sourceId = "jarB.jar"))
 		createSourceFile("Main.kt", "package p\nfun f(x: Foo) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "Foo").found()
+		val candidates = computeImportCandidates(env, mainPath, "Foo").found()
 
 		assertEquals(setOf("lib.Foo"), candidates.keys)
 		assertEquals(1, candidates.size)
@@ -108,7 +108,7 @@ class AddImportActionTest : KtLspTest() {
 		)
 		createSourceFile("Main.kt", "package p\nfun f(x: Foo) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "Foo").found()
+		val candidates = computeImportCandidates(env, mainPath, "Foo").found()
 
 		assertEquals(setOf("lib.Foo"), candidates.keys)
 	}
@@ -121,7 +121,7 @@ class AddImportActionTest : KtLspTest() {
 		)
 		createSourceFile("Main.kt", "package p\nfun f(x: AdapterHelper) {}")
 
-		val candidates = AddImportAction().computeImportCandidates(env, mainPath, "AdapterHelper").found()
+		val candidates = computeImportCandidates(env, mainPath, "AdapterHelper").found()
 
 		assertEquals(setOf("com.example.AdapterHelper"), candidates.keys)
 	}
@@ -130,7 +130,7 @@ class AddImportActionTest : KtLspTest() {
 	fun `returns no candidates for an unknown reference`() {
 		createSourceFile("Main.kt", "package p\nfun f() {}")
 
-		assertTrue(AddImportAction().computeImportCandidates(env, mainPath, "Nope").found().isEmpty())
+		assertTrue(computeImportCandidates(env, mainPath, "Nope").found().isEmpty())
 	}
 
 	/**

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
+import org.appdevforall.codeonthego.actions.get
 import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.actions.newDialogBuilder
 import org.appdevforall.codeonthego.actions.requireContext
@@ -14,19 +15,16 @@ import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageClient
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.AbstractCompilationEnvironment
+import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
 import org.appdevforall.codeonthego.lsp.kotlin.diagnostic.DiagnosticAction
 import org.appdevforall.codeonthego.lsp.kotlin.utils.NullSafetyKind
 import org.appdevforall.codeonthego.lsp.kotlin.utils.NullSafetyVariant
-import org.appdevforall.codeonthego.lsp.kotlin.utils.findNullableMemberAccess
-import org.appdevforall.codeonthego.lsp.kotlin.utils.nullSafetyVariants
 import org.appdevforall.codeonthego.lsp.models.CodeActionItem
 import org.appdevforall.codeonthego.lsp.models.CodeActionKind
 import org.appdevforall.codeonthego.lsp.models.Command
 import org.appdevforall.codeonthego.lsp.models.DocumentChange
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
-import java.nio.file.Path
 
 /**
  * Offers null-safety quick fixes on an UNSAFE_CALL diagnostic (`receiver.selector` where `receiver`
@@ -70,55 +68,18 @@ class NullSafetyAction : BaseKotlinCodeAction() {
 
 			// Off the main thread: acquiring the pin resolves the file first, which can block on a refresh.
 			withContext(Dispatchers.IO) {
-				computeNullSafetyVariants(
-					extra.compilationEnv,
+				data.get<KotlinLanguageServer>()?.payload?.nullSafetyVariants(
+					extra.env,
 					nioPath,
 					diagnostic.range.start.requireIndex(),
 					diagnostic.range.end.requireIndex(),
-				)
+				) ?: emptyList()
 			}
 		}.getOrElse { e ->
 			if (e is CancellationException) throw e
 			logger.warn("Failed to compute null-safety fixes", e)
 			emptyList()
 		}
-
-	/**
-	 * The null-safety rewrites for the nullable member access spanning [startOffset] to [endOffset].
-	 *
-	 * Blocking: pinning the file resolves it first, so callers must stay off the main thread
-	 * ([execAction] wraps it in [Dispatchers.IO]). Returns an empty list when the span names no
-	 * nullable access, and when the pinned text is behind the buffer.
-	 */
-	internal fun computeNullSafetyVariants(
-		env: AbstractCompilationEnvironment,
-		nioPath: Path,
-		startOffset: Int,
-		endOffset: Int,
-	): List<NullSafetyVariant> =
-		env.ktSymbolIndex.withLiveKtFile(nioPath) { live ->
-			if (live.isStale) {
-				// Joining another feature's scope hands over text older than the buffer, and these variants
-				// carry raw PSI offsets that nothing downstream re-checks against the document.
-				logger.debug("skipping null-safety fixes for {}: pinned text is behind the buffer", nioPath)
-				return@withLiveKtFile emptyList()
-			}
-
-			val variants =
-				live.read { ktFile ->
-					val qe = findNullableMemberAccess(ktFile, startOffset, endOffset) ?: return@read emptyList()
-					nullSafetyVariants(qe)
-				}
-
-			if (live.isStale) {
-				// Resolving the file and taking the read lock can both block long enough for the user to
-				// type, and these variants carry raw PSI offsets that nothing downstream re-checks.
-				logger.debug("dropping null-safety fixes for {}: buffer moved while computing", nioPath)
-				return@withLiveKtFile emptyList()
-			}
-
-			variants
-		} ?: emptyList()
 
 	override fun postExec(
 		data: ActionData,

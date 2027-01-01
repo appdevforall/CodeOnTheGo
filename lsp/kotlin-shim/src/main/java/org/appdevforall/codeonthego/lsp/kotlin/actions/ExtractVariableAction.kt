@@ -13,7 +13,6 @@ import org.appdevforall.codeonthego.lsp.kotlin.refactor.toCandidateViews
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.HARD_KEYWORDS
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractVariableRewrite
-import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractionPlan
 import org.appdevforall.codeonthego.lsp.models.CodeActionItem
 import org.appdevforall.codeonthego.lsp.models.CodeActionKind
 import org.appdevforall.codeonthego.lsp.models.Command
@@ -60,20 +59,19 @@ class ExtractVariableAction : BaseKotlinCodeAction() {
 	override suspend fun execAction(data: ActionData): ExtractionPlan {
 		val server = data.get<KotlinLanguageServer>() ?: return ExtractionPlan.empty()
 		val nioPath = data.requireFile().toPath()
-		val env = server.compilationEnvironmentFor(nioPath) ?: return ExtractionPlan.empty()
+		val backend = server.currentBackend ?: return ExtractionPlan.empty()
 
 		val cursor = data.requireEditor().cursor
 		val selectionStart = minOf(cursor.left, cursor.right)
 		val selectionEnd = maxOf(cursor.left, cursor.right)
 
-		return buildExtractionPlan(
-			env = env,
-			nioPath = nioPath,
-			selectionStart = selectionStart,
-			selectionEnd = selectionEnd,
-			documentVersion = documentVersionOf(nioPath),
+		return backend.extractVariablePlan(
+			nioPath,
+			selectionStart,
+			selectionEnd,
+			documentVersionOf(nioPath),
 			// Ties the analysis to this action's coroutine: cancelling the action aborts the analysis.
-			cancelChecker = createJobCancelChecker(),
+			createJobCancelChecker(),
 		)
 	}
 

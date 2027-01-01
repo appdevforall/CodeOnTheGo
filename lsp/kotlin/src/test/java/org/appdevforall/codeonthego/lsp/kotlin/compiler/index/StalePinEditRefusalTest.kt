@@ -9,11 +9,11 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmClassInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmSourceLanguage
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolKind
-import org.appdevforall.codeonthego.lsp.kotlin.actions.AddImportAction
-import org.appdevforall.codeonthego.lsp.kotlin.actions.ImplementMembersAction
 import org.appdevforall.codeonthego.lsp.kotlin.actions.ImportCandidates
-import org.appdevforall.codeonthego.lsp.kotlin.actions.NullSafetyAction
-import org.appdevforall.codeonthego.lsp.kotlin.actions.OrganizeImportsAction
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeImplementMembersEdit
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeImportCandidates
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeNullSafetyVariants
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeOrganizeEdit
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineRefusal
@@ -156,7 +156,7 @@ internal class StalePinEditRefusalTest : KtLspTest() {
 			fun f(x: Used) {}
 			""".trimIndent()
 		val path = openDocument("Main.kt", content)
-		val edits = { OrganizeImportsAction().computeOrganizeEdit(env, path, ICancelChecker.NOOP) }
+		val edits = { computeOrganizeEdit(env, path, ICancelChecker.NOOP) }
 
 		assertFalse(edits().isEmpty())
 
@@ -173,7 +173,7 @@ internal class StalePinEditRefusalTest : KtLspTest() {
 			""".trimIndent()
 		val path = openDocument("Members.kt", content)
 		val caret = content.indexOf("class C") + 2
-		val edits = { ImplementMembersAction().computeImplementMembersEdit(env, path, caret, ICancelChecker.NOOP) }
+		val edits = { computeImplementMembersEdit(env, path, caret, ICancelChecker.NOOP) }
 
 		assertFalse(edits().isEmpty())
 
@@ -198,7 +198,7 @@ internal class StalePinEditRefusalTest : KtLspTest() {
 		}
 		val content = "package p\nfun f(x: Foo) {}"
 		val path = openDocument("Import.kt", content)
-		val candidates = { AddImportAction().computeImportCandidates(env, path, "Foo") }
+		val candidates = { computeImportCandidates(env, path, "Foo") }
 
 		assertFalse((candidates() as ImportCandidates.Found).edits.isEmpty())
 
@@ -215,7 +215,7 @@ internal class StalePinEditRefusalTest : KtLspTest() {
 			""".trimIndent()
 		val path = openDocument("NullSafety.kt", content)
 		val start = content.indexOf("b.prop")
-		val variants = { NullSafetyAction().computeNullSafetyVariants(env, path, start, start + "b.prop".length) }
+		val variants = { computeNullSafetyVariants(env, path, start, start + "b.prop".length) }
 
 		assertFalse(variants().isEmpty())
 

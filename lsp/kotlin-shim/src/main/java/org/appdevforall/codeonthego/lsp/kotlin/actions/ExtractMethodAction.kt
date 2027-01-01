@@ -16,7 +16,6 @@ import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractMethodPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.HARD_KEYWORDS
-import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractMethodPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractMethodRewrites
 import org.appdevforall.codeonthego.lsp.models.CodeActionItem
 import org.appdevforall.codeonthego.lsp.models.CodeActionKind
@@ -66,19 +65,18 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 			data.get<KotlinLanguageServer>()
 				?: return ExtractMethodPlan.refused(ExtractionRefusal.CouldNotAnalyse)
 		val nioPath = data.requireFile().toPath()
-		val env =
-			server.compilationEnvironmentFor(nioPath)
+		val backend =
+			server.currentBackend
 				?: return ExtractMethodPlan.refused(ExtractionRefusal.CouldNotAnalyse)
 
 		val cursor = data.requireEditor().cursor
-		return buildExtractMethodPlan(
-			env = env,
-			nioPath = nioPath,
-			selectionStart = minOf(cursor.left, cursor.right),
-			selectionEnd = maxOf(cursor.left, cursor.right),
-			documentVersion = documentVersionOf(nioPath),
+		return backend.extractMethodPlan(
+			nioPath,
+			minOf(cursor.left, cursor.right),
+			maxOf(cursor.left, cursor.right),
+			documentVersionOf(nioPath),
 			// Ties the analysis to this action's coroutine: cancelling the action aborts the analysis.
-			cancelChecker = createJobCancelChecker(),
+			createJobCancelChecker(),
 		)
 	}
 

@@ -13,13 +13,13 @@ import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
 import org.appdevforall.codeonthego.projects.api.GradleProject
 import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.projects.api.Workspace
-import org.jetbrains.org.objectweb.asm.ClassWriter
-import org.jetbrains.org.objectweb.asm.Opcodes
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.util.zip.ZipEntry
