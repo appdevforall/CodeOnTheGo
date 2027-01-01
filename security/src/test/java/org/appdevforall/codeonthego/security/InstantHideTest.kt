@@ -576,6 +576,17 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `the page that tells the way back does not hide when the user tries the taps there`() {
+		state.armed = true
+		val page = Robolectric.buildActivity(StealthIconActivity::class.java).setup().windowFocusChanged(true)
+
+		threeFingerTap(page.get().window.callback)
+
+		assertThat(hides).isEqualTo(0)
+		assertThat(page.get().isFinishing).isFalse()
+	}
+
+	@Test
 	fun `three fingers seen on a screen prove a touchscreen that declares no multi-touch`() {
 		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
 		val window = focusedActivity().get().window.callback

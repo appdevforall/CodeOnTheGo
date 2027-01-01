@@ -27,9 +27,12 @@ import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Shows the icon and the name that this phone gives the IDE while it is hidden, so that the user finds the way back
- * (ADFA-6510). Opened once Instant Hide is on: from then on, only the user's memory has the way.
+ * (ADFA-6510). Opened once Instant Hide is on: from then on, only the user's memory has the way. It is
+ * [InstantHide.GesturesExempt]: the user may try here the taps that the page tells.
  */
-class StealthIconActivity : AppCompatActivity() {
+class StealthIconActivity :
+	AppCompatActivity(),
+	InstantHide.GesturesExempt {
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		setContentView(R.layout.activity_stealth_icon)
