@@ -234,6 +234,14 @@ internal object NativeBridge {
 	@JvmStatic
 	external fun waitedOutMs(sqlite3: Long): Long
 
+	/** Whether [takeMessages] has any to return. */
+	@JvmStatic
+	external fun keepMessages(on: Boolean)
+
+	/** What SQLite logged on this thread since the last call, or the last few of it, not for the debugger's work; null if nothing. */
+	@JvmStatic
+	external fun takeMessages(): Array<String>?
+
 	@JvmStatic
 	external fun abortTransaction(sqlite3: Long)
 

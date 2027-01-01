@@ -298,6 +298,9 @@ class BreakpointTools(
 					"can_undo true: the statement has changed the database, or its schema, and undo_statement or " +
 					"fail_statement can still " +
 					"undo that. No other connection, so neither query nor execute, sees the change until the statement goes on. " +
+					"sqlite_messages: what SQLite wrote to the app's log as it compiled and ran the statement, the last few lines, " +
+					"each with its result code; \"(284) automatic index on t(a)\" means that t lacks an index on a. SQLite compiles a " +
+					"statement only once while requery keeps it, so later runs do not repeat those. " +
 					"pragma_warning, if not null, says that a paused PRAGMA has already changed its setting.",
 				readOnly = true,
 			) { listBreakpoints() },
@@ -1221,6 +1224,7 @@ class BreakpointTools(
 			.put("holds_write_lock", s.transaction.writes)
 			.put("lock_warning", lockWarning(s) ?: JSONObject.NULL)
 			.put("outcome", s.outcome?.let { encode(it, s.ranMs) } ?: JSONObject.NULL)
+			.put("sqlite_messages", JSONArray(s.messages))
 	}
 
 	private fun lockWarning(s: PausedStatement) =

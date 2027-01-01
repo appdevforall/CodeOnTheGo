@@ -46,6 +46,43 @@ static parameter_columns_fn g_parameter_columns;
 // From the same patch: puts back what changes() returns
 static void (*g_set_changes)(sqlite3 *db, sqlite3_int64 n);
 
+// What SQLite writes to the log (ADFA-7872), from the app's library, ../sqlite-android's cogo_log.h. What it says about the
+// debugger's own work stays out of the app's log: the debugger gets that error anyway. The rest is logged as always, and each
+// thread keeps its last ones for the statement it runs.
+#define KEPT_MESSAGES 8
+#define MESSAGE_BYTES 256  // SQLite cuts each to 210
+typedef struct kept_messages {
+	int keeping;  // the g_keeping they are from
+	unsigned count;
+	char text[KEPT_MESSAGES][MESSAGE_BYTES];
+} kept_messages;
+static __thread kept_messages t_messages;
+static __thread int t_own_work;
+static int g_keeping, g_keepings;  // 0: keep none; a new number each time that starts
+
+static int on_log(int code, const char *message) {
+	if (t_own_work) return 1;
+	int keeping = __atomic_load_n(&g_keeping, __ATOMIC_RELAXED);
+	// Those that requery does not log either
+	if (!keeping || code == SQLITE_OK || code == SQLITE_CONSTRAINT || code == SQLITE_SCHEMA) return 0;
+	kept_messages *m = &t_messages;
+	if (m->keeping != keeping) m->count = 0;
+	m->keeping = keeping;
+	snprintf(m->text[m->count++ % KEPT_MESSAGES], MESSAGE_BYTES, "(%d) %s", code, message);
+	return 0;
+}
+
+static int own_work_begin(void) {
+	return t_own_work++;
+}
+
+static void own_work_end(int *before) {
+	t_own_work = *before;
+}
+
+// In a function: until it returns, what SQLite does on this thread is the debugger's own work.
+#define OWN_WORK __attribute__((cleanup(own_work_end))) int own_work = own_work_begin()
+
 static jclass global_class(JNIEnv *env, const char *name) {
 	jclass local = (*env)->FindClass(env, name);
 	if (!local) return NULL;
@@ -93,8 +130,36 @@ static jint bridge_install(JNIEnv *env, jclass cls) {
 	g_parameter_columns = (parameter_columns_fn)dlsym(lib, "cogo_sqlite3_parameter_columns");
 	g_set_changes = (void (*)(sqlite3 *, sqlite3_int64))dlsym(lib, "cogo_sqlite3_set_changes");
 	int rc = auto_extension ? sqlitedbg_install(auto_extension, NULL) : -1;
+	void (*log_to)(int (*)(int, const char *)) = (void (*)(int (*)(int, const char *)))dlsym(lib, "cogo_sqlite3_log_to");
+	if (log_to && rc == SQLITE_OK) log_to(on_log);
 	dlclose(lib);
 	return rc;
+}
+
+// messages
+
+static void bridge_keep_messages(JNIEnv *env, jclass cls, jboolean on) {
+	(void)env;
+	(void)cls;
+	__atomic_store_n(&g_keeping, on ? __atomic_add_fetch(&g_keepings, 1, __ATOMIC_RELAXED) : 0, __ATOMIC_RELAXED);
+}
+
+// Those of the calling thread since the last call, or the last KEPT_MESSAGES of them, oldest first; NULL if there are none
+static jobjectArray bridge_take_messages(JNIEnv *env, jclass cls) {
+	(void)cls;
+	kept_messages *m = &t_messages;
+	unsigned end = m->count, n = end < KEPT_MESSAGES ? end : KEPT_MESSAGES;
+	m->count = 0;
+	if (!n || m->keeping != __atomic_load_n(&g_keeping, __ATOMIC_RELAXED)) return NULL;
+	jobjectArray out = (*env)->NewObjectArray(env, (jsize)n, g_string, NULL);
+	for (unsigned i = 0; out && i < n; i++) {
+		const char *text = m->text[(end - n + i) % KEPT_MESSAGES];
+		jstring s = utf8_string(env, text, (int)strlen(text));
+		if (!s) return NULL;
+		(*env)->SetObjectArrayElement(env, out, (jsize)i, s);
+		(*env)->DeleteLocalRef(env, s);
+	}
+	return out;
 }
 
 // connections
@@ -238,6 +303,7 @@ static char *utf8_copy(JNIEnv *env, jbyteArray utf8) {
 
 static jlong bridge_changed_rows(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8) {
 	(void)cls;
+	OWN_WORK;
 	char *sql = utf8_copy(env, sql_utf8);
 	if (!sql) return -1;
 	jlong rows = sqlitedbg_changed_rows((sqlite3 *)(intptr_t)sqlite, sql);
@@ -247,6 +313,7 @@ static jlong bridge_changed_rows(JNIEnv *env, jclass cls, jlong sqlite, jbyteArr
 
 static jboolean bridge_begin_undo(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8) {
 	(void)cls;
+	OWN_WORK;
 	char *sql = utf8_copy(env, sql_utf8);
 	if (!sql) return JNI_FALSE;
 	int began = sqlitedbg_begin_undo((sqlite3 *)(intptr_t)sqlite, sql);
@@ -269,12 +336,14 @@ static void bridge_end_undo(JNIEnv *env, jclass cls, jlong sqlite, jboolean undo
 
 static void bridge_abort_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
 	(void)cls;
+	OWN_WORK;
 	int rc = sqlitedbg_abort_transaction((sqlite3 *)(intptr_t)sqlite);
 	if (rc != SQLITE_OK) throw_engine(env, rc, "could not roll the transaction back");
 }
 
 static void bridge_end_aborted_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
 	(void)cls;
+	OWN_WORK;
 	int rc = sqlitedbg_end_aborted_transaction((sqlite3 *)(intptr_t)sqlite);
 	if (rc != SQLITE_OK) throw_engine(env, rc, "could not end the aborted transaction");
 }
@@ -322,6 +391,7 @@ static void collect_access(void *context, int verb, const char *table, const cha
 
 static jobjectArray bridge_table_access(JNIEnv *env, jclass cls, jlong sqlite, jstring sql) {
 	(void)cls;
+	OWN_WORK;
 	jsize len = (*env)->GetStringLength(env, sql);
 	const jchar *chars = (*env)->GetStringChars(env, sql, NULL);
 	if (!chars) return NULL;
@@ -380,6 +450,7 @@ static void collect_column(void *context, int parameter, const char *table, cons
 // Any error in sql is one the app is about to get itself.
 static jobjectArray bridge_parameter_columns(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jint count) {
 	(void)cls;
+	OWN_WORK;
 	if (!g_parameter_columns || count < 0) return NULL;
 	column_list l = {calloc((size_t)count * 2 + 1, sizeof(char *)), count, 0};
 	const jchar *chars = l.names ? (*env)->GetStringChars(env, sql, NULL) : NULL;
@@ -411,6 +482,7 @@ static jobjectArray bridge_parameter_columns(JNIEnv *env, jclass cls, jlong sqli
 
 static jlong bridge_open_server(JNIEnv *env, jclass cls, jbyteArray path, jboolean writable) {
 	(void)cls;
+	OWN_WORK;
 	jsize n = (*env)->GetArrayLength(env, path);
 	char *c_path = malloc((size_t)n + 1);
 	if (!c_path) {
@@ -432,6 +504,7 @@ static jlong bridge_open_server(JNIEnv *env, jclass cls, jbyteArray path, jboole
 static void bridge_close(JNIEnv *env, jclass cls, jlong handle) {
 	(void)env;
 	(void)cls;
+	OWN_WORK;
 	sqlite3_close_v2((sqlite3 *)(intptr_t)handle);
 }
 
@@ -1056,6 +1129,7 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
                                  jobjectArray names, jlong offset,
                                  jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	sqlite3_stmt *st = NULL;
 	jobjectArray result = NULL;
@@ -1219,6 +1293,7 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
                                    jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
                                    jlong deadline_ms) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	sqlite3_stmt *st = NULL;
 	jobjectArray result = NULL;
@@ -1342,6 +1417,7 @@ done:
 // Index suggestions: [candidates, then sql, indexes and plan for each statement] (sqlite3_expert_report).
 static void bridge_track_changes(JNIEnv *env, jclass cls, jlong sqlite, jboolean on) {
 	(void)cls;
+	OWN_WORK;
 	int rc = sqlitedbg_track_changes((sqlite3 *)(intptr_t)sqlite, on);
 	if (rc != SQLITE_OK) throw_engine(env, rc, "cannot list the rows a transaction changes");
 }
@@ -1350,6 +1426,7 @@ static void bridge_track_changes(JNIEnv *env, jclass cls, jlong sqlite, jboolean
 // the value is true. Without tables and recursion, which the authorizer refuses, only a function of the app's can take long.
 static jboolean bridge_evaluate(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jobjectArray args) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
 	sqlite3_stmt *st = NULL;
 	const char *message = NULL;
@@ -1391,6 +1468,7 @@ static void bridge_interrupt_app(JNIEnv *env, jclass cls, jlong sqlite) {
 // The type a table's column was declared with, or NULL if there is none or no such column, as in a view.
 static jstring bridge_column_type(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray table, jbyteArray column) {
 	(void)cls;
+	OWN_WORK;
 	const char *type = NULL;
 	char *t = utf8_copy(env, table), *c = t ? utf8_copy(env, column) : NULL;
 	int rc = c ? sqlite3_table_column_metadata((sqlite3 *)(intptr_t)sqlite, NULL, t, c, &type, NULL, NULL, NULL, NULL) : SQLITE_NOMEM;
@@ -1408,6 +1486,7 @@ static jobjectArray bridge_run_as_guest(JNIEnv *env, jclass cls, jlong sqlite, j
                                         jobjectArray names, jlong offset, jint max_rows, jint max_text, jint max_blob,
                                         jint max_total, jlong deadline_ms, jboolean writes) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
 	sqlite3_stmt *st = NULL;
 	jobjectArray result = NULL;
@@ -1487,6 +1566,7 @@ done:
 static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle, jbyteArray sql_utf8, jint sample,
                                            jlong deadline_ms) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
 	active_call active = {db, &dl, NULL};
@@ -1561,6 +1641,7 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 // SQLite's parse tree of sql, one statement, which is prepared but never run; NULL for a statement that has none.
 static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring sql, jint max_bytes) {
 	(void)cls;
+	OWN_WORK;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	if (!g_parse_tree) {
 		throw_engine(env, SQLITE_ERROR, NO_TREE_PRINTER);
@@ -1604,6 +1685,7 @@ static int set_utf8(JNIEnv *env, jobjectArray array, jsize i, const char *text) 
 // carry out there and then, also after EXPLAIN. So only a statement with a tree gets a plan.
 static jobjectArray bridge_explain_statement(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8, jint max_bytes) {
 	(void)cls;
+	OWN_WORK;
 	static const char explain[] = "EXPLAIN QUERY PLAN ";
 	const size_t prefix = sizeof explain - 1;
 	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
@@ -1718,6 +1800,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"running", "(J)Z", (void *)bridge_running},
 	    {"abortTransaction", "(J)V", (void *)bridge_abort_transaction},
 	    {"endAbortedTransaction", "(J)V", (void *)bridge_end_aborted_transaction},
+	    {"keepMessages", "(Z)V", (void *)bridge_keep_messages},
+	    {"takeMessages", "()[Ljava/lang/String;", (void *)bridge_take_messages},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};

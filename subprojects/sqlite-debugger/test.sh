@@ -121,8 +121,10 @@ run_jni () {
 	mkdir "$out/tree"
 	cp "$out/lib/libsqlitedbg.so" "$out/lib/libhosthelper.so" "$out/tree/"
 	build gcc -O1 -w -shared -fPIC -DCOGO_PARSE_TREE -DCOGO_PARAMETER_COLUMNS -DSQLITE_MAX_EXPR_DEPTH=0 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 \
-		"$HERE/../sqlite-android/upstream/sqlite/sqlite3.c" -o "$out/tree/libsqlite3x.so" -lpthread -ldl -lm
-	LD_LIBRARY_PATH="$out/tree" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/tree" -cp "$out/classes" ParseTreeTest
+		-I"$HERE/../sqlite-android/upstream/sqlite" -I"$HERE/../sqlite-android/src/main/cpp" \
+		"$HERE/../sqlite-android/upstream/sqlite/sqlite3.c" "$HERE/../sqlite-android/src/main/cpp/cogo_log.c" "$jni/log_config.c" \
+		-o "$out/tree/libsqlite3x.so" -lpthread -ldl -lm
+	SQLITE_LOG="$out/sqlite.log" LD_LIBRARY_PATH="$out/tree" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/tree" -cp "$out/classes" ParseTreeTest
 }
 
 # The JavaScript conditions of breakpoints (sqlitedbg_js.c), with the QuickJS of ../sqlite-js and no SQLite.

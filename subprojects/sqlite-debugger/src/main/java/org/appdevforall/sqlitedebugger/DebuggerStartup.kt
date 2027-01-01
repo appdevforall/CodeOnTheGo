@@ -15,6 +15,7 @@ import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.NativeSqliteMessages
 import org.appdevforall.sqlitedebugger.engine.QuickJs
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
 import org.appdevforall.sqlitedebugger.engine.ScriptIo
@@ -96,6 +97,7 @@ class DebuggerStartup : ContentProvider() {
 			conditionNotice = notices,
 			save = file::save,
 			scriptIo = ScriptIo { context.filesDir },
+			messages = NativeSqliteMessages,
 		).apply { restore(file.load()) }
 	}
 

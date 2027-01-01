@@ -25,6 +25,8 @@
 //#include <sqlite3_android.h>
 
 #include "android_database_SQLiteCommon.h"
+// Code on the Go (ADFA-7872), in src/main/cpp
+#include "cogo_log.h"
 
 namespace android {
 
@@ -36,6 +38,8 @@ static const int SOFT_HEAP_LIMIT = 8 * 1024 * 1024;
 
 // Called each time a message is logged.
 static void sqliteLogCallback(void* data, int iErrCode, const char* zMsg) {
+    // Code on the Go (ADFA-7872): the database debugger takes the messages that it causes
+    if (cogo_log_taken(iErrCode, zMsg)) return;
     bool verboseLog = !!data;
     if (iErrCode == 0 || iErrCode == SQLITE_CONSTRAINT || iErrCode == SQLITE_SCHEMA) {
         if (verboseLog) {

@@ -214,6 +214,18 @@ class StatementBreakpointsTest {
 		}
 	}
 
+	private class FakeMessages : SqliteMessages {
+		var kept = mutableListOf<String>()
+		val keeps = CopyOnWriteArrayList<Boolean>()
+
+		override fun keep(on: Boolean) {
+			keeps += on
+		}
+
+		override fun take() = kept.also { kept = mutableListOf() }
+	}
+
+	private val messages = FakeMessages()
 	private val javaScript = FakeJavaScript()
 	private val locks = FakeLocks()
 	private val transactionSql = FakeTransactionSql()
@@ -281,6 +293,7 @@ class StatementBreakpointsTest {
 			transactionSql = transactionSql,
 			expressions = expressions,
 			javaScript = javaScript,
+			messages = messages,
 		)
 	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
 	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
@@ -431,6 +444,8 @@ class StatementBreakpointsTest {
 		javaScript.script = { it.call("query", arrayOf("SELECT 1")) != null }
 		assertThat(onAppThread { hook.run(copy, 1L) }.finishes()).isTrue()
 		assertThat(javaScript.stopped).isNotEmpty()
+		// The query itself: an interrupt of the thread does not reach SQLite.
+		assertThat(expressions.interrupts.get()).isGreaterThan(0)
 		assertThat(breakpoints.list().single { it.id == id }.offReason).contains("100 ms")
 	}
 
@@ -1270,6 +1285,41 @@ class StatementBreakpointsTest {
 		breakpoints.resume(after.id, stopAfter = true)
 		assertThat(app.finishes()).isTrue()
 		assertThat(hook.callback).isNull()
+	}
+
+	@Test
+	fun aStatementHasWhatSqliteLoggedForIt() {
+		val breakpoint = breakpoints.add(regex("update"))
+		assertThat(messages.keeps).containsExactly(true)
+		messages.kept += "of a statement before"
+		hook.run("SELECT 1")
+		messages.kept += "compiled"
+		hook.running = { messages.kept += "ran" }
+		val app = onAppThread { hook.run(update) }
+		val before = awaitPaused().single()
+		assertThat(before.messages).containsExactly("compiled")
+		breakpoints.resume(before.id, stopAfter = true)
+		val after = awaitOutcome()
+		assertThat(after.messages).containsExactly("compiled", "ran").inOrder()
+		breakpoints.resume(after.id)
+		assertThat(app.finishes()).isTrue()
+
+		// One that stops only after it ran, and then one that cannot be compiled
+		breakpoints.remove(breakpoint.id)
+		breakpoints.add(regex("update|foo"), onlyIfFailed = true)
+		hook.outcome = StatementOutcome(null, 0, "disk I/O error")
+		messages.kept += "compiled"
+		val failing = onAppThread { hook.run(update) }
+		assertThat(awaitPaused().single().messages).containsExactly("compiled", "ran").inOrder()
+		breakpoints.resumeAll()
+		assertThat(failing.finishes()).isTrue()
+		messages.kept += "syntax error"
+		val wrong = onAppThread { notCompiled("SELECT * FROM foo") }
+		assertThat(awaitPaused().single().messages).containsExactly("syntax error")
+		breakpoints.list().forEach { breakpoints.remove(it.id) }
+		breakpoints.resumeAll()
+		assertThat(wrong.finishes()).isTrue()
+		assertThat(messages.keeps.last()).isFalse()
 	}
 
 	private fun awaitOutcome(): PausedStatement {

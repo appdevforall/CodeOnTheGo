@@ -23,6 +23,8 @@ add_library(sqlite3x SHARED
 	${SQLITE}/sqlite3.c
 	# Android's own SQL functions (ADFA-7457)
 	cogo_android.cpp
+	# The database debugger reads SQLite's messages (ADFA-7872)
+	cogo_log.c
 	${AOSP}/PhoneNumberUtils.cpp
 	${AOSP}/OldPhoneNumberUtils.cpp)
 

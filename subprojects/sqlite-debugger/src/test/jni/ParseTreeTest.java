@@ -64,6 +64,7 @@ public class ParseTreeTest {
 			Object[] row = (Object[]) ((java.util.List<?>) r[1]).get(0);
 			check(row[0].equals(1L) && row[1].equals("one"), "no write was run: " + row[0] + ", " + row[1]);
 
+			messages(app, srv);
 			arrayInMemory(app);
 			editArrayInMemory();
 			guest();
@@ -296,6 +297,43 @@ public class ParseTreeTest {
 		for (int at = 0; at < out[2]; at += b.getInt(at))
 			seq = b.getLong(at + 8);
 		return seq;
+	}
+
+	/** What SQLite logs for the app is logged and kept for its thread; what it logs for the debugger is neither. */
+	static void messages(long app, long srv) throws Exception {
+		java.nio.file.Path log = java.nio.file.Paths.get(System.getenv("SQLITE_LOG"));
+		Files.write(log, new byte[0]);
+		error(srv, "SELECT FROM", 65536);
+		try {
+			NativeBridge.runAsGuest(app, "SELECT nope", "SELECT nope".getBytes(StandardCharsets.UTF_8), new Object[0], null, 0, 1, 9, 9, 99, Long.MAX_VALUE / 2,
+					false);
+			check(false, "a name that does not exist was accepted");
+		} catch (DebugEngineException e) {
+			check(e.getMessage().contains("nope"), "the debugger gets the error: " + e.getMessage());
+		}
+		check(Files.size(log) == 0, "the app's log has nothing of it: " + Files.readAllLines(log));
+		Helper.exec(app, "SELECT early");
+		check(NativeBridge.takeMessages() == null, "none are kept before it is asked for");
+		NativeBridge.keepMessages(true);
+		error(srv, "SELECT FROM", 65536);
+		check(NativeBridge.takeMessages() == null, "the debugger's are not kept");
+		Helper.exec(app, "SELECT \u00e9");
+		Thread other = new Thread(() -> check(NativeBridge.takeMessages() == null, "another thread has none"));
+		other.start();
+		other.join();
+		String[] kept = NativeBridge.takeMessages();
+		check(kept != null && kept.length == 1 && kept[0].startsWith("(1) no such column: \u00e9"), "the app's: " + Arrays.toString(kept));
+		check(NativeBridge.takeMessages() == null, "once");
+		for (int i = 0; i < 20; i++)
+			Helper.exec(app, "SELECT x" + i);
+		kept = NativeBridge.takeMessages();
+		check(kept != null && kept.length == 8 && kept[0].contains(" x12 ") && kept[7].contains(" x19 "), "the last ones, in order: " + Arrays.toString(kept));
+		Helper.exec(app, "SELECT late");
+		NativeBridge.keepMessages(false);
+		NativeBridge.keepMessages(true);
+		check(NativeBridge.takeMessages() == null, "none from before");
+		NativeBridge.keepMessages(false);
+		check(Files.readAllLines(log).size() == 23, "the app's are all logged: " + Files.readAllLines(log).size());
 	}
 
 	/** Checks that the plan of sql starts with first, or is empty without it. */
