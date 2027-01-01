@@ -410,10 +410,11 @@
         <meta-data
             android:name="io.sentry.send-default-pii"
             android:value="true" />
-        <!-- Enable logs to be sent to GlitchTip -->
+        <!-- Keep off: each Logcat line becomes an event, and the GlitchTip quota runs out (ADFA-7976).
+             Crash reports carry their recent log lines as breadcrumbs, which do not need this. -->
         <meta-data
             android:name="io.sentry.logs.enabled"
-            android:value="true" />
+            android:value="false" />
 
         <!-- Suppress SDK auto-init; re-enabled at runtime only with telemetry consent -->
         <meta-data

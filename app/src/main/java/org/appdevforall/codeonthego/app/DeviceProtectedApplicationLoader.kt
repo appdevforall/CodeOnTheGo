@@ -155,8 +155,8 @@ internal object DeviceProtectedApplicationLoader :
 			// Forward INFO+ logs to GlitchTip as breadcrumbs (never as events; crash events are
 			// only ever sent via explicit Sentry.captureException calls elsewhere). INFO matches
 			// the old SentryAppender's setMinimumBreadcrumbLevel(Level.INFO) - that threshold is
-			// independent of setMinimumLevel(Level.WARN), which only gated the separate,
-			// unused "Sentry Logs" feature.
+			// independent of setMinimumLevel(Level.WARN), which only gated the separate
+			// "Sentry Logs" feature, turned off in the manifest (ADFA-7976).
 			IdeLogRouter.addSink { level, loggerName, message, _ ->
 				if (level.toInt() >= Level.INFO.toInt()) {
 					Sentry.addBreadcrumb(
