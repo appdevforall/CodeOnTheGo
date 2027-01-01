@@ -96,7 +96,12 @@ public class JavaScriptTest {
 		is(run("db.query('x', { toString() { throw new TypeError('mine'); } })", args, names, stored, 1000), "ETypeError: mine");
 		met("log('a', 5, 7n, [1, { b: null }], undefined)", args);
 		check("a 5 7 [1,{\"b\":null}] undefined".equals(logged), "logged " + logged);
-		met("http.post('u', { a: 1 }, { headers: { X: 'y' }, timeoutMs: 50 }).text === '[POST, u, {\"a\":1}, 50, X, y]'", args);
+		met("http.post('u', { a: 1 }, { headers: { X: 'y' }, timeoutMs: 50 }).text === '[POST, u, {\"a\":1}, 50, Content-Type, application/json, X, y]'", args);
+		met("http.post('u', 'a').text === '[POST, u, a, 0, Content-Type, text/plain; charset=utf-8]'", args);
+		// The function behind all of them
+		is(run("(() => { Error.prepareStackTrace = (e, s) => s; let f; try { db.query({ toString() { f = new Error().stack.map(c => c.getFunction())"
+				+ ".find(f => f && f.name === 'host'); return 'x'; } }); } finally { Error.prepareStackTrace = undefined; } return f(); })()", args, names,
+				stored, 1000), "ETypeError: no function");
 		met("http.get('u').status === 200 && http.get('u').headers['content-type'] === 'text/plain' && http.get('u').text === '[GET, u, null, 0]'", args);
 		met("file.exists('f') === false && file.list('.').length === 2 && file.write('f', 'x') === 'x' && file.write('f', args[4]) === 'bytes 2'", args);
 		is(run("file.read('f')", args, names, stored, 1000), "EError: no function file.read");

@@ -92,8 +92,10 @@ class ScriptIo(
 	private fun charsetOf(contentType: String?): Charset {
 		val name =
 			contentType
-				?.substringAfter("charset=", "")
-				?.substringBefore(';')
+				?.split(';')
+				?.map(String::trim)
+				?.firstOrNull { it.startsWith("charset=", ignoreCase = true) }
+				?.substringAfter('=')
 				?.trim(' ', '"')
 				.orEmpty()
 		return runCatching { Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
@@ -119,6 +121,8 @@ class ScriptIo(
 		work: () -> Any?,
 	): Any? {
 		val task = threads.submit(work)
+		// One from before is the app's and would end every wait at once. ConditionRuns interrupts again and again.
+		val interrupted = Thread.interrupted()
 
 		fun giveUp() {
 			task.cancel(true)
@@ -136,6 +140,8 @@ class ScriptIo(
 			giveUp()
 			Thread.currentThread().interrupt()
 			throw IOException("interrupted")
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt()
 		}
 	}
 

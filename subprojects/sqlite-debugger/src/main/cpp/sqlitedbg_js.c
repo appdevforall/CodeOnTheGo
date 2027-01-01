@@ -49,7 +49,8 @@ static const char PRELUDE[] =
     "  exists: p => host('file.exists', p), list: p => host('file.list', p),\n"
     "};\n"
     "const send = (method, url, body, o) => {\n"
-    "  const headers = Obj.entries((o && o.headers) || {}).flat();\n"
+    "  const type = typeof body === 'string' ? 'text/plain; charset=utf-8' : body instanceof U8 ? 'application/octet-stream' : 'application/json';\n"
+    "  const headers = Obj.entries({ ...(body === undefined ? {} : { 'Content-Type': type }), ...(o && o.headers) }).flat();\n"
     "  const r = host('http', method, url, body === undefined ? null : data(body), (o && o.timeoutMs) || 0, ...headers), h = {};\n"
     "  for (let i = 0; i < r[1].length; i += 2) h[r[1][i]] = r[1][i + 1];\n"
     "  return { status: r[0], headers: h, text: r[2] };\n"
@@ -294,6 +295,8 @@ static JSValue host(JSContext *ctx, JSValueConst this_val, int argc, JSValueCons
 	(void)this_val;
 	JNIEnv *env = g_env;
 	if (!g_host) return JS_ThrowPlainError(ctx, "no statement");
+	// A script can find this function through Error.prepareStackTrace.
+	if (argc < 1) return JS_ThrowTypeError(ctx, "no function");
 	if (stack_left() < HOST_STACK) return JS_ThrowRangeError(ctx, "this thread has too little stack left");
 	if ((*env)->PushLocalFrame(env, 16) != 0) {
 		(*env)->ExceptionClear(env);

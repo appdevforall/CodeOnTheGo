@@ -21,15 +21,19 @@ class ScriptIoTest {
 	private val io by lazy { ScriptIo { folder.root } }
 	private val goOn = CountDownLatch(1)
 	private val requests = CopyOnWriteArrayList<String>()
+	private val types = CopyOnWriteArrayList<String>()
 	private val server =
 		HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
 			executor = Executors.newCachedThreadPool()
 			createContext("/") { exchange ->
 				val body = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
 				requests += "${exchange.requestMethod} ${exchange.requestHeaders.getFirst("X")} $body"
+				types += exchange.requestHeaders.getFirst("Content-Type").orEmpty()
 				if (exchange.requestURI.path == "/slow") goOn.await()
 				val answer = if (exchange.requestURI.path == "/latin") byteArrayOf(0xe9.toByte()) else "caf\u00e9".toByteArray()
-				if (exchange.requestURI.path == "/latin") exchange.responseHeaders.add("Content-Type", "text/plain; charset=ISO-8859-1")
+				if (exchange.requestURI.path == "/latin") {
+					exchange.responseHeaders.add("Content-Type", "text/plain; Charset=\"ISO-8859-1\"; x=y")
+				}
 				exchange.sendResponseHeaders(if (exchange.requestURI.path == "/none") 404 else 200, answer.size.toLong())
 				exchange.responseBody.use { it.write(answer) }
 			}
@@ -79,8 +83,10 @@ class ScriptIoTest {
 		assertThat((headers as Array<*>).toList()).containsAtLeast("content-length", "5").inOrder()
 		assertThat(get("/latin")[2]).isEqualTo("\u00e9")
 		assertThat(get("/none").let { it[0] to it[2] }).isEqualTo(404L to "caf\u00e9")
-		call("http", "POST", "$address/", "b\u00f6dy", 0L, "X", "y")
+		call("http", "POST", "$address/", "b\u00f6dy", 0L, "Content-Type", "application/json", "X", "y", "content-type", "a/b")
 		assertThat(requests.last()).isEqualTo("POST y b\u00f6dy")
+		// The script's own comes after the one it has without.
+		assertThat(types.last()).isEqualTo("a/b")
 		assertThrows(IllegalArgumentException::class.java) { call("http", "GET", "file:///etc/hosts", null, 0L) }
 	}
 
@@ -90,6 +96,16 @@ class ScriptIoTest {
 		val error = assertThrows(IOException::class.java) { get("/slow", 200) }
 		assertThat(error).hasMessageThat().isAnyOf("no answer within 200 ms", "Read timed out")
 		assertThat((System.nanoTime() - start) / 1_000_000).isIn(190L..3000L)
+	}
+
+	@Test
+	fun anInterruptFromBeforeIsTheAppsOwn() {
+		Thread.currentThread().interrupt()
+		try {
+			assertThat(get("/")[0]).isEqualTo(200L)
+		} finally {
+			assertThat(Thread.interrupted()).isTrue()
+		}
 	}
 
 	@Test
