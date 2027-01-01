@@ -105,19 +105,19 @@ internal class EventRequestSpecList(
 	}
 
 	/**
-	 * Delete all breakpoints, except those in [wanted] that are set in the app already.
+	 * Delete all breakpoints, except those in [wanted].
 	 *
 	 * Setting one again finds only classes that are known by name. A breakpoint in a callback or a
-	 * lambda would be lost, because its class is loaded and no prepare event comes for it any more.
+	 * lambda would be lost if its class is loaded by then, because no prepare event comes for it any more.
 	 *
-	 * @return The definitions whose breakpoint stays.
+	 * @return The breakpoints that stay, set in the app or waiting for their class.
 	 */
-	fun retainBreakpoints(wanted: List<BreakpointDefinition>): List<BreakpointDefinition> {
-		val kept = mutableListOf<BreakpointDefinition>()
+	fun retainBreakpoints(wanted: List<BreakpointDefinition>): Map<BreakpointDefinition, BreakpointSpec> {
+		val kept = mutableMapOf<BreakpointDefinition, BreakpointSpec>()
 		for (spec in eventRequestSpecs().filterIsInstance<BreakpointSpec>()) {
 			val definition = wanted.firstOrNull(spec::isSameAsDef)
-			if (spec.isResolved && definition != null) {
-				kept += definition
+			if (definition != null) {
+				kept[definition] = spec
 				continue
 			}
 

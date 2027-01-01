@@ -350,7 +350,7 @@ internal class JavaDebugAdapter :
 
 			return@withContext BreakpointResponse(
 				request.breakpoints.map { breakpoint ->
-					if (breakpoint in kept) return@map BreakpointResult.Success(breakpoint, false)
+					kept[breakpoint]?.let { return@map BreakpointResult.Success(breakpoint, !it.isResolved) }
 
 					logger.debug("add breakpoint {}", breakpoint)
 

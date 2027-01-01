@@ -29,7 +29,7 @@ class RetainBreakpointsTest {
 
 		val kept = specs.retainBreakpoints(listOf(definition(FIRST, line = 3), definition(SECOND, line = 7)))
 
-		assertThat(kept).containsExactly(definition(FIRST, line = 3))
+		assertThat(kept).containsExactly(definition(FIRST, line = 3), spec)
 		assertThat(specs.eventRequestSpecs()).containsExactly(spec)
 		assertThat(deleted).isEmpty()
 	}
@@ -47,14 +47,14 @@ class RetainBreakpointsTest {
 	}
 
 	@Test
-	fun `a breakpoint that is not set yet is deleted, so that it is looked up again`() {
-		specs.addEagerlyResolve(newSpec(FIRST, line = 3))
+	fun `a breakpoint that waits for its class keeps waiting`() {
+		val spec = newSpec(FIRST, line = 3).also(specs::addEagerlyResolve)
 
 		val kept = specs.retainBreakpoints(listOf(definition(FIRST, line = 3)))
 
-		assertThat(kept).isEmpty()
-		assertThat(specs.eventRequestSpecs()).isEmpty()
-		assertThat(deleted).containsExactly(prepareRequest)
+		assertThat(kept).containsExactly(definition(FIRST, line = 3), spec)
+		assertThat(spec.prepareRequest).isSameInstanceAs(prepareRequest)
+		assertThat(deleted).isEmpty()
 	}
 
 	private fun setBreakpoint(
