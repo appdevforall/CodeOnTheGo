@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.security
 import android.content.Context
 import android.graphics.PointF
 import android.view.MotionEvent
+import java.util.WeakHashMap
 import kotlin.math.hypot
 
 /**
@@ -38,7 +39,8 @@ internal class SharedTap(
 		var down = 0
 	}
 
-	private val windows = mutableMapOf<Any, Fingers>()
+	// Weak: a popup that closes under its fingers tells nothing, and must not keep its screen in memory until the next touch.
+	private val windows = WeakHashMap<Any, Fingers>()
 	private var startTime = 0L
 	private var drift = 0f
 	private var hadThree = false

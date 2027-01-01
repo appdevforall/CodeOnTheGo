@@ -18,10 +18,13 @@
 package org.appdevforall.codeonthego.security
 
 import android.annotation.SuppressLint
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.PopupWindow
+
+private const val TAG = "PopupTouches"
 
 /**
  * The popup window that shows [rootView], or null when none does. Android keeps it in a private class, so
@@ -34,7 +37,7 @@ internal fun popupWindowOf(rootView: View): PopupWindow? =
 		val owner = rootView.javaClass.declaredFields.firstOrNull { it.type == PopupWindow::class.java } ?: return null
 		owner.isAccessible = true
 		owner.get(rootView) as? PopupWindow
-	}.getOrNull()
+	}.onFailure { e -> Log.w(TAG, "Failed to find the popup of a window; touches on it go unseen", e) }.getOrNull()
 
 /**
  * Passes every touch on this popup through [filter] on its way to the content and to the popup itself. Call
@@ -45,7 +48,11 @@ internal fun PopupWindow.watchTouches(
 	filter: (MotionEvent, (MotionEvent) -> Boolean) -> Boolean,
 ) {
 	// Without knowing the popup's own interceptor, setting one could replace it.
-	val current = touchInterceptor().getOrElse { return }
+	val current =
+		touchInterceptor().getOrElse { e ->
+			Log.w(TAG, "Failed to read a popup's touch interceptor; touches on it go unseen", e)
+			return
+		}
 	// Replaces the one from an earlier showing: two would count each finger twice.
 	setTouchInterceptor(PopupTouches(if (current is PopupTouches) current.own else current, filter))
 	// The property for the popup's later updates, the flag for the window about to be added.
