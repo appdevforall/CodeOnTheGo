@@ -49,46 +49,7 @@ class ApkInstallationViewModel : ViewModel() {
 
 	private lateinit var packageInstaller: PackageInstaller
 
-	private val callback =
-		object : SingleSessionCallback() {
-			override fun onCreated(sessionId: Int) {
-				logger.debug("onCreated: sessionId={}", sessionId)
-				if (packageInstaller.mySessions.none { it.sessionId == sessionId }) {
-					return
-				}
-
-				setSessionState(SessionState.InProgress(sessionId = sessionId, progress = 0))
-			}
-
-			override fun onProgressChanged(
-				sessionId: Int,
-				progress: Float,
-			) {
-				logger.debug("onProgressChanged: sessionId={}, progress={}", sessionId, progress)
-				if (!isTrackedSession(sessionId)) {
-					return
-				}
-
-				setSessionState(
-					SessionState.InProgress(
-						sessionId = sessionId,
-						progress = (progress * 100).toInt(),
-					),
-				)
-			}
-
-			override fun onFinished(
-				sessionId: Int,
-				success: Boolean,
-			) {
-				logger.debug("onFinished: sessionId={}, success={}", sessionId, success)
-				if (!isTrackedSession(sessionId)) {
-					return
-				}
-
-				setSessionState(SessionState.Finished(sessionId = sessionId, isSuccess = success))
-			}
-		}
+	private val callback = InstallCallback(this)
 
 	private fun isTrackedSession(sessionId: Int): Boolean = (sessionState.value as? SessionState.InProgress)?.sessionId == sessionId
 
@@ -195,19 +156,12 @@ class ApkInstallationViewModel : ViewModel() {
 	}
 
 	/**
-	 * Destroys the APK installation session and drops the installer callback [installApk] registered.
+	 * Abandons the APK installation session, if one is live.
+	 *
+	 * The installer callback stays: an activity that is recreated calls this too, and the view
+	 * model outlives it. [onCleared] drops the callback.
 	 */
 	fun destroy(context: Context) {
-		val packageInstaller = context.packageManager.packageInstaller
-		// Before the session lookup: a finished or abandoned session leaves nothing to abandon,
-		// but the callback is still registered with the installer, which outlives this view
-		// model - it would keep firing into a dead one.
-		try {
-			packageInstaller.unregisterSessionCallback(callback)
-		} catch (e: Exception) {
-			logger.error("Failed to unregister the install session callback", e)
-		}
-
 		val sessionId = reloadStatus(context)
 		if (sessionId == -1) {
 			return
@@ -219,6 +173,81 @@ class ApkInstallationViewModel : ViewModel() {
 			logger.error("Failed to abandon session with ID: {}", sessionId, e)
 		} finally {
 			setSessionState(SessionState.Idle)
+		}
+	}
+
+	/**
+	 * Unregisters the callback [installApk] registered, and makes it let go of this view model.
+	 *
+	 * Each context has its own [PackageInstaller] with its own list of callbacks, so this has to be
+	 * the instance the callback was registered with.
+	 */
+	override fun onCleared() {
+		super.onCleared()
+		try {
+			if (::packageInstaller.isInitialized) {
+				packageInstaller.unregisterSessionCallback(callback)
+			}
+		} catch (e: Exception) {
+			logger.error("Failed to unregister the install session callback", e)
+		} finally {
+			callback.release()
+		}
+	}
+
+	/**
+	 * Reports the progress of this app's install sessions to [viewModel].
+	 *
+	 * The system can hold a callback after it is unregistered, until its own process collects
+	 * garbage. So this is not an inner class or an anonymous object, which would hold the view
+	 * model for as long, and [release] drops the one reference there is.
+	 */
+	private class InstallCallback(
+		private var viewModel: ApkInstallationViewModel?,
+	) : SingleSessionCallback() {
+		fun release() {
+			viewModel = null
+		}
+
+		override fun onCreated(sessionId: Int) {
+			logger.debug("onCreated: sessionId={}", sessionId)
+			val viewModel = viewModel ?: return
+			if (viewModel.packageInstaller.mySessions.none { it.sessionId == sessionId }) {
+				return
+			}
+
+			viewModel.setSessionState(SessionState.InProgress(sessionId = sessionId, progress = 0))
+		}
+
+		override fun onProgressChanged(
+			sessionId: Int,
+			progress: Float,
+		) {
+			logger.debug("onProgressChanged: sessionId={}, progress={}", sessionId, progress)
+			val viewModel = viewModel ?: return
+			if (!viewModel.isTrackedSession(sessionId)) {
+				return
+			}
+
+			viewModel.setSessionState(
+				SessionState.InProgress(
+					sessionId = sessionId,
+					progress = (progress * 100).toInt(),
+				),
+			)
+		}
+
+		override fun onFinished(
+			sessionId: Int,
+			success: Boolean,
+		) {
+			logger.debug("onFinished: sessionId={}, success={}", sessionId, success)
+			val viewModel = viewModel ?: return
+			if (!viewModel.isTrackedSession(sessionId)) {
+				return
+			}
+
+			viewModel.setSessionState(SessionState.Finished(sessionId = sessionId, isSuccess = success))
 		}
 	}
 }

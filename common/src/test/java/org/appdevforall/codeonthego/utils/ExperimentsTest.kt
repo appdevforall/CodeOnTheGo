@@ -32,21 +32,47 @@ class ExperimentsTest {
 	private fun experimentsOn() = Experiment.entries.filter(Experiments::isOn)
 
 	@Test
-	fun `only experiments listed as on are on`() =
+	fun `experiments are on unless listed as off`() =
 		runTest {
 			tempFolder.newFile("CodeOnTheGo.exp").writeText("""{"PROFILER": "on", "QUICK_BUILD": "off", "GONE": "on"}""")
 			FeatureFlags.initialize()
 
 			assertThat(Experiments.enabled).isTrue()
-			assertThat(experimentsOn()).containsExactly(Experiment.PROFILER)
+			assertThat(experimentsOn()).containsExactlyElementsIn(Experiment.entries - Experiment.QUICK_BUILD)
 		}
 
 	@Test
-	fun `a file that lists nothing usable leaves only the overall switch on`() =
+	fun `a file that lists no experiments turns them all on`() =
+		runTest {
+			val file = tempFolder.newFile("CodeOnTheGo.exp")
+			listOf("", "\n", "{}", "{\"GONE\": \"off\"}").forEach {
+				file.writeText(it)
+				FeatureFlags.resetForTest()
+				FeatureFlags.initialize()
+
+				assertWithMessage(it).that(experimentsOn()).containsExactlyElementsIn(Experiment.entries)
+			}
+		}
+
+	@Test
+	fun `a listed value other than on is off`() =
+		runTest {
+			val file = tempFolder.newFile("CodeOnTheGo.exp")
+			listOf("\"off\"", "true", "null", "[\"on\"]").forEach {
+				file.writeText("{\"PROFILER\": $it}")
+				FeatureFlags.resetForTest()
+				FeatureFlags.initialize()
+
+				assertWithMessage(it).that(experimentsOn()).containsExactlyElementsIn(Experiment.entries - Experiment.PROFILER)
+			}
+		}
+
+	@Test
+	fun `a malformed file leaves only the overall switch on`() =
 		runTest {
 			val file = tempFolder.newFile("CodeOnTheGo.exp")
 			val contents =
-				listOf("", "{}", "{\"PROFILER\": \"o", "[\"PROFILER\"]", "PROFILER", "{\"PROFILER\": true}", "{\"PROFILER\": [\"on\"]}")
+				listOf("{\"PROFILER\": \"o", "[\"PROFILER\"]", "PROFILER")
 			contents.forEach {
 				file.writeText(it)
 				FeatureFlags.resetForTest()
@@ -76,7 +102,7 @@ class ExperimentsTest {
 
 			assertThat(Experiments.save(setOf(Experiment.QUICK_BUILD))).isTrue()
 
-			assertThat(experimentsOn()).isEmpty()
+			assertThat(experimentsOn()).containsExactlyElementsIn(Experiment.entries)
 			assertThat(Experiments.saved()).containsExactly(Experiment.QUICK_BUILD)
 			assertThat(tempFolder.root.list()).asList().containsExactly("CodeOnTheGo.exp")
 

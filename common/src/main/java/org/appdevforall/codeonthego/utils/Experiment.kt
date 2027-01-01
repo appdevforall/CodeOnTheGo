@@ -5,8 +5,8 @@ package org.appdevforall.codeonthego.utils
  * EXPERIMENTS.md. Graduating a feature means deleting its entry: the compiler then flags each
  * remaining gate, where the "on" branch stays and the "off" branch goes.
  *
- * The entry's name is its key in `CodeOnTheGo.exp`, so renaming one turns it off for everybody
- * who had it on.
+ * The entry's name is its key in `CodeOnTheGo.exp`, so renaming one turns it on for everybody
+ * who has the file, even if they had turned it off.
  *
  * [jiraKey] is the open ticket that decides the experiment's fate. A nightly job reports any
  * entry whose ticket is Done.
