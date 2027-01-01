@@ -150,7 +150,8 @@ class BreakpointTools(
 										"connection. No tables or subqueries. Example that pauses about every tenth statement: " +
 										"random() % 10 = 0. It is evaluated before the statement runs, with the app's own values, " +
 										"also with slower_than_ms and the like. expression_error in list_breakpoints says if it " +
-										"failed for a statement, which then did not pause.",
+										"failed for a statement, which then did not pause. An expression that takes over a " +
+										"second turns the breakpoint off; one of the app's functions that never returns hangs the app.",
 								),
 							).put(
 								"javascript",
@@ -246,7 +247,8 @@ class BreakpointTools(
 				"list_breakpoints",
 				"List SQL breakpoints",
 				"Lists the SQL breakpoints, on or off, and the statements paused now. off_reason says why the debugger turned a saved " +
-					"breakpoint off, as when its column is gone, or one whose javascript did not end; enable_breakpoint turns it on. " +
+					"breakpoint off, as when its column is gone, or one whose expression or " +
+					"javascript did not end; enable_breakpoint turns it on. " +
 					"expression_error, if not null, is why a breakpoint's expression or javascript could not be " +
 					"evaluated for a statement, which then did not pause (the last such). " +
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +

@@ -1034,6 +1034,9 @@ public class JniQueryTest {
 		eq(evaluate(a, "nope(?1)", 3L), "1 no such function: nope", "expression: a function the app lacks");
 		eq(evaluate(a, "abs(-9223372036854775808)"), "1 integer overflow", "expression: an error as it runs");
 		eq(evaluate(a, "?1 = 1", 1L, 2L).contains("1 parameter(s) but 2"), true, "expression: a value too many");
+		// As late as can be: nothing of the app's is interrupted.
+		NativeBridge.interruptApp(a);
+		eq(Helper.exec(a, "INSERT INTO foo SELECT id + 10, 'z', c FROM foo"), 0, "expression: an interrupt does not outlast it");
 		eq(evaluate(12345, "1").startsWith("12 "), true, "expression: an unknown connection");
 		eq(Helper.exec(a, "BEGIN; INSERT INTO foo VALUES(7, 'z', 8)"), 0, "expression: the app can write again");
 		eq(Helper.exec(a, "COMMIT"), 0, "expression: and commit");

@@ -189,6 +189,10 @@ internal object NativeBridge {
 		args: Array<Any?>,
 	): Boolean
 
+	/** Interrupts what runs on the app's connection [sqlite3], from another thread. It must be open until this returns. */
+	@JvmStatic
+	external fun interruptApp(sqlite3: Long)
+
 	/** [ExpressionSql.columnType], of names in UTF-8. Call it as [tableAccess]. */
 	@JvmStatic
 	external fun columnType(

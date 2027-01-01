@@ -1347,7 +1347,7 @@ static void bridge_track_changes(JNIEnv *env, jclass cls, jlong sqlite, jboolean
 }
 
 // Runs sql, a SELECT of one value without a table, on the app's connection sqlite, which this thread is using, and returns whether
-// the value is true. No time limit: without tables and recursion, which the authorizer refuses, there is nothing to loop over.
+// the value is true. Without tables and recursion, which the authorizer refuses, only a function of the app's can take long.
 static jboolean bridge_evaluate(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jobjectArray args) {
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
@@ -1379,6 +1379,13 @@ static jboolean bridge_evaluate(JNIEnv *env, jclass cls, jlong sqlite, jstring s
 	sqlite3_finalize(st);
 	sqlitedbg_own_statement(db, 0);
 	return met;
+}
+
+// Interrupts what runs on the app's connection sqlite, from another thread. The caller knows that the connection is open.
+static void bridge_interrupt_app(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)env;
+	(void)cls;
+	sqlite3_interrupt((sqlite3 *)(intptr_t)sqlite);
 }
 
 // The type a table's column was declared with, or NULL if there is none or no such column, as in a view.
@@ -1704,6 +1711,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"trackChanges", "(JZ)V", (void *)bridge_track_changes},
 	    {"runAsGuest", "(JLjava/lang/String;[B[Ljava/lang/Object;[[BJIIIIJZ)[Ljava/lang/Object;", (void *)bridge_run_as_guest},
 	    {"evaluate", "(JLjava/lang/String;[Ljava/lang/Object;)Z", (void *)bridge_evaluate},
+	    {"interruptApp", "(J)V", (void *)bridge_interrupt_app},
 	    {"columnType", "(J[B[B)Ljava/lang/String;", (void *)bridge_column_type},
 	    {"beginUndo", "(J[B)Z", (void *)bridge_begin_undo},
 	    {"endUndo", "(JZ)V", (void *)bridge_end_undo},

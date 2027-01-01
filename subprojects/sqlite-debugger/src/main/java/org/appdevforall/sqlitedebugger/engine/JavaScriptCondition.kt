@@ -23,11 +23,6 @@ internal object JavaScriptBridge {
 	): ByteArray
 }
 
-/** A breakpoint's condition did not end in time. */
-class ConditionTooSlowException(
-	limitMs: Int,
-) : Exception("it did not end within $limitMs ms")
-
 /** Runs a [JavaScriptCondition], with the values of one statement and nothing else. */
 interface JavaScript {
 	/** What is wrong with [source], or null. */

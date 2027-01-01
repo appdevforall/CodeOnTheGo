@@ -31,6 +31,8 @@ public final class NativeBridge {
 
 	public static native boolean interrupt(long handle);
 
+	public static native void interruptApp(long sqlite3);
+
 	public static native long openServer(byte[] path, boolean writable) throws DebugEngineException;
 
 	public static native String[] parameterColumns(long sqlite3, String sql, int count) throws DebugEngineException;

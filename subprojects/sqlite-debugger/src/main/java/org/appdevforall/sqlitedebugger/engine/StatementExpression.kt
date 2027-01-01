@@ -8,6 +8,7 @@ interface ExpressionSql {
 	 * Whether [sql], which is [StatementExpression.sql], is true with [args]. Runs before the app's statement, on its thread.
 	 *
 	 * @throws DebugEngineException also if it uses a table.
+	 * @throws ConditionTooSlowException if it took too long.
 	 */
 	fun evaluate(
 		sqlite3: Long,
@@ -24,11 +25,19 @@ interface ExpressionSql {
 }
 
 object NativeExpressionSql : ExpressionSql {
+	private val limit = ConditionLimit(1_000)
+
 	override fun evaluate(
 		sqlite3: Long,
 		sql: String,
 		args: List<Any?>,
-	) = NativeBridge.evaluate(sqlite3, sql, args.toTypedArray())
+	): Boolean {
+		// Not one that an app's statement runs inside, as from an SQL function: that would end the app's statement too.
+		val canInterrupt = !NativeBridge.running(sqlite3)
+		return limit.run({ if (canInterrupt) NativeBridge.interruptApp(sqlite3) }) {
+			NativeBridge.evaluate(sqlite3, sql, args.toTypedArray())
+		}
+	}
 
 	override fun columnType(
 		sqlite3: Long,
