@@ -161,7 +161,7 @@ data class Breakpoint(
 	val recordIfWriteLocked: Boolean = false,
 	/** The user's choice. */
 	val enabled: Boolean = true,
-	/** Why the debugger turned it off in this process, or null. Not saved: the next process tries again. */
+	/** Why the debugger turned it off, or null. Not saved if [enabled]: the next process tries again. */
 	val offReason: String? = null,
 	/** Saved by an earlier process, so its names have not been checked in this one. */
 	val restored: Boolean = false,
@@ -177,7 +177,13 @@ data class Breakpoint(
 	val expression: StatementExpression? = null,
 	/** The same, in JavaScript. */
 	val javaScript: JavaScriptCondition? = null,
+	/** How long [expression] and [javaScript] may each take for a statement; 0 for no limit. */
+	val conditionLimitMs: Int = DEFAULT_CONDITION_LIMIT_MS,
 ) {
+	companion object {
+		const val DEFAULT_CONDITION_LIMIT_MS = 1_000
+	}
+
 	val active get() = enabled && offReason == null
 
 	/** Whether how a statement ran decides if it stops; else it stops before it runs. */
@@ -324,6 +330,8 @@ class StatementBreakpoints(
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable?) -> Unit = { _, _ -> },
 	private val strandedListener: StrandedListener? = null,
+	/** Told when a condition takes too long; called on any thread, the app's included, so it must not wait. */
+	private val conditionNotice: (ConditionNotice) -> Unit = {},
 	/** Stores the list for the next process. Called after each change, on the thread that made it. */
 	private val save: (List<Breakpoint>) -> Unit = {},
 	private val clientWaitMs: Long = CLIENT_WAIT_MS,
@@ -442,6 +450,8 @@ class StatementBreakpoints(
 	/** By breakpoint: why its expression or JavaScript could not be evaluated for a statement, the last time that happened. */
 	private val expressionErrors = ConcurrentHashMap<Long, String>()
 
+	private val conditionRuns = ConditionRuns(::turnOff, conditionNotice)
+
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
 	private val lock = Any()
 
@@ -503,6 +513,7 @@ class StatementBreakpoints(
 		atCommit: Boolean = false,
 		expression: StatementExpression? = null,
 		javaScript: JavaScriptCondition? = null,
+		conditionLimitMs: Int = Breakpoint.DEFAULT_CONDITION_LIMIT_MS,
 	): Breakpoint =
 		synchronized(lock) {
 			val added =
@@ -519,19 +530,21 @@ class StatementBreakpoints(
 					atCommit = atCommit,
 					expression = expression,
 					javaScript = javaScript,
+					conditionLimitMs = conditionLimitMs,
 				)
 			replace(breakpoints + added)
 			nextBreakpointId++
 			added
 		}.also { save() }
 
-	/** Statements it has paused stay paused. Returns false if there is no such breakpoint. */
+	/** Statements it has paused stay paused; its condition is ended if it runs. Returns false if there is no such breakpoint. */
 	fun remove(id: Long): Boolean {
 		synchronized(lock) {
 			val left = breakpoints.filterNot { it.id == id }
 			if (left.size == breakpoints.size) return false
 			replace(left)
 		}
+		conditionRuns.stop(id)
 		expressionErrors.remove(id)
 		save()
 		return true
@@ -539,7 +552,8 @@ class StatementBreakpoints(
 
 	/**
 	 * Turns a breakpoint on or off, by the user's choice, which ends [Breakpoint.offReason] and [Breakpoint.restored].
-	 * Statements it has paused stay paused. Returns null if there is no such breakpoint.
+	 * Statements it has paused stay paused; its condition is ended if it runs and this turns it off. Returns null if there is no such
+	 * breakpoint.
 	 *
 	 * @throws BreakpointsUnavailableException as [add] does.
 	 */
@@ -548,6 +562,7 @@ class StatementBreakpoints(
 		enabled: Boolean,
 	): Breakpoint? =
 		change(id) { it.copy(enabled = enabled, offReason = null, restored = false) }?.also {
+			if (!enabled) conditionRuns.stop(id)
 			expressionErrors.remove(id)
 			save()
 		}
@@ -558,12 +573,15 @@ class StatementBreakpoints(
 	 */
 	fun expressionError(id: Long): String? = expressionErrors[id]
 
+	/** A breakpoint's condition that runs now, or null. */
+	fun runningCondition(id: Long): RunningCondition? = conditionRuns.running(id)
+
 	/** Turns a [Breakpoint.restored] breakpoint off for this process, or with null back on. Anything else is left alone. */
 	fun setOffReason(
 		id: Long,
 		reason: String?,
 	) {
-		change(id) { if (it.restored) it.copy(offReason = reason) else it }
+		change(id) { if (it.restored && it.enabled) it.copy(offReason = reason) else it }
 	}
 
 	/**
@@ -1422,17 +1440,16 @@ class StatementBreakpoints(
 		// The app's functions can run statements.
 		debuggerWorks.set(true)
 		return try {
-			(breakpoint.expression == null || isTrue(breakpoint.expression, facts, typeOf)) &&
-				(breakpoint.javaScript == null || isTrue(breakpoint.javaScript, facts, typeOf))
+			(breakpoint.expression == null || isTrue(breakpoint, breakpoint.expression, facts, typeOf)) &&
+				(breakpoint.javaScript == null || isTrue(breakpoint, breakpoint.javaScript, facts, typeOf))
 		} catch (t: Throwable) {
+			if (t is ConditionStoppedException) return false
 			val message = t.message ?: t.toString()
 			val known = expressionErrors.put(breakpoint.id, message)
 			if (known == null) log("breakpoint ${breakpoint.id}'s condition failed on a statement, which it did not pause; logged once", t)
 			if (t is ConditionTooSlowException) {
-				// Or each statement of the app's would take as long, also after a restart. Not restored: checking its names must not turn it on.
-				change(breakpoint.id) { it.copy(enabled = false, offReason = "Its condition was stopped: $message.", restored = false) }
-				// Not on the app's thread, which its StrictMode can forbid to write.
-				Thread(::save, "sqlite-debugger-save").start()
+				turnOff(breakpoint.id, message)
+				conditionNotice(ConditionNotice(breakpoint.id, breakpoint.conditionLimitMs, Thread.currentThread().name, false))
 			}
 			false
 		} finally {
@@ -1440,24 +1457,47 @@ class StatementBreakpoints(
 		}
 	}
 
+	/**
+	 * After a condition took too long: or each statement of the app's would take as long, also after a restart. Not restored: checking its
+	 * names must not turn it on.
+	 */
+	private fun turnOff(
+		id: Long,
+		message: String,
+	) {
+		change(id) { it.copy(enabled = false, offReason = "Its condition was stopped: $message.", restored = false) }
+		// Not on the app's thread, which its StrictMode can forbid to write.
+		Thread(::save, "sqlite-debugger-save").start()
+	}
+
 	private fun isTrue(
+		breakpoint: Breakpoint,
 		expression: StatementExpression,
 		facts: Facts,
 		typeOf: (ParameterColumn) -> String?,
 	): Boolean {
 		if (expression.columns.isNotEmpty()) requireColumns(facts, "?1")
 		val values = expression.bind(facts.args, facts::columns, typeOf)
-		return values != null && expressions.evaluate(facts.sqlite3, expression.sql, values)
+		if (values == null) return false
+		val interrupt = expressions.interrupter(facts.sqlite3)
+		return conditionRuns.run(breakpoint.id, breakpoint.conditionLimitMs, onMainThread(), { interrupt() }) {
+			expressions.evaluate(facts.sqlite3, expression.sql, values)
+		}
 	}
 
 	private fun isTrue(
+		breakpoint: Breakpoint,
 		condition: JavaScriptCondition,
 		facts: Facts,
 		typeOf: (ParameterColumn) -> String?,
 	): Boolean {
 		if (condition.usesColumns) requireColumns(facts, "args[0]")
 		val values = if (condition.usesColumns) condition.values(facts.args, facts.columns, typeOf) else emptyMap()
-		return javaScript.evaluate(condition.text, condition.args(facts.args), values)
+		val args = condition.args(facts.args)
+		// The limit is JavaScript's own, which does not count the wait for another thread's script.
+		return conditionRuns.run(breakpoint.id, 0, onMainThread(), javaScript::stop) { run ->
+			javaScript.evaluate(condition.text, args, values, breakpoint.conditionLimitMs, run)
+		}
 	}
 
 	private fun requireColumns(

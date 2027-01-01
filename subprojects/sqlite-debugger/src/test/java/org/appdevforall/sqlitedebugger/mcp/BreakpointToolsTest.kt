@@ -145,17 +145,21 @@ class BreakpointToolsTest {
 
 			override fun interrupt(sqlite3: Long) = true
 		}
-	private var scriptError: String? = null
+	private var scriptError: (String) -> String? = { null }
 
 	private val javaScript =
 		object : JavaScript {
-			override fun check(source: String) = scriptError
+			override fun check(source: String) = scriptError(source)
 
 			override fun evaluate(
 				source: String,
 				args: List<Any?>,
 				values: Map<String, Any?>,
-			): Boolean = throw ConditionTooSlowException(1000)
+				limitMs: Int,
+				run: Long,
+			): Boolean = throw ConditionTooSlowException(limitMs)
+
+			override fun stop(run: Long) = Unit
 		}
 
 	private val expressions =
@@ -165,6 +169,8 @@ class BreakpointToolsTest {
 				sql: String,
 				args: List<Any?>,
 			) = evaluate(args)
+
+			override fun interrupter(sqlite3: Long): () -> Unit = {}
 
 			override fun columnType(
 				sqlite3: Long,
@@ -331,16 +337,48 @@ class BreakpointToolsTest {
 
 	@Test
 	fun javaScriptIsCheckedWhenItIsSetAndStoppedWhenItRunsOn() {
-		scriptError = "SyntaxError: x"
+		scriptError = { "SyntaxError: x" }
 		assertThat(error("set_breakpoint", "javascript" to "args[0] >")).contains("SyntaxError: x")
 		assertThat(error("set_breakpoint", "javascript" to " ")).isEqualTo("javascript is blank.")
 		assertThat(breakpoints.list()).isEmpty()
-		scriptError = null
+		scriptError = { null }
 		assertThat(call("set_breakpoint", "javascript" to "args[0] > 5").getString("javascript")).isEqualTo("args[0] > 5")
 		pauseApp("INSERT INTO foo VALUES(?)", 2L).join(10_000)
 		val listed = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0)
 		assertThat(listed.getString("off_reason")).contains("did not end")
 		assertThat(paused().length()).isEqualTo(0)
+	}
+
+	@Test
+	fun theTimeLimitOfAConditionIsTheUsers() {
+		val set = call("set_breakpoint", "expression" to "f(?1)", "condition_timeout_ms" to 0)
+		assertThat(set.getInt("condition_timeout_ms")).isEqualTo(0)
+		assertThat(set.isNull("condition_running")).isTrue()
+		assertThat(call("set_breakpoint", "expression" to "1").getInt("condition_timeout_ms")).isEqualTo(1000)
+		assertThat(call("set_breakpoint", "sql_pattern" to "zzz").isNull("condition_timeout_ms")).isTrue()
+		assertThat(error("set_breakpoint", "sql_pattern" to "a", "condition_timeout_ms" to 5)).contains("neither is given")
+		assertThat(error("set_breakpoint", "expression" to "1", "condition_timeout_ms" to -1)).contains("condition_timeout_ms")
+
+		evaluate = { Thread.sleep(60_000).let { true } }
+		val app = thread(isDaemon = true) { callback!!.before("/data/a.db", "INSERT INTO foo VALUES(?)", arrayOf(2L), 1L) }
+
+		fun running() = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0).optJSONObject("condition_running")
+		val deadline = System.nanoTime() + 10_000_000_000
+		while (running() == null && System.nanoTime() < deadline) Thread.sleep(5)
+		assertThat(running()!!.getBoolean("main_thread")).isTrue()
+		call("remove_breakpoint", "id" to set.getLong("id"))
+		evaluate = { false }
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+	}
+
+	@Test
+	fun anUnfinishedScriptIsNotBlamedOnTheDebuggersParenthesis() {
+		scriptError = { if (it.endsWith("0")) null else "SyntaxError: unexpected token in expression: ')'" }
+		assertThat(error("set_breakpoint", "javascript" to "args[0] >"))
+			.isEqualTo("javascript cannot be used: it ends too early, where a value must follow.")
+		scriptError = { "SyntaxError: unexpected token in expression: ')'" }
+		assertThat(error("set_breakpoint", "javascript" to "args[0] > )")).contains("')'")
 	}
 
 	@Test

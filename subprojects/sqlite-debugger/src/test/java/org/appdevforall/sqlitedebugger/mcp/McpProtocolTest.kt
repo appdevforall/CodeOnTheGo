@@ -32,6 +32,23 @@ class McpProtocolTest {
 	private fun protocol(maxSessions: Int = 16) =
 		McpProtocol(listOf(echo, needsPerson, crashes, linkFails), "test", { "s${++sessionNumber}" }, maxSessions)
 
+	@Test
+	fun noticesComeAfterTheResultOfTheNextTool() {
+		var untold = listOf("a", "b")
+		val p = McpProtocol(listOf(echo, needsPerson), "test", { "s" }, notices = { untold.also { untold = emptyList() } })
+		val session = session(p)
+
+		fun texts(tool: String): List<String> {
+			val body = request(5, "tools/call", JSONObject().put("name", tool)).toString()
+			val content = JSONObject(p.post(body, session, null).body!!).getJSONObject("result").getJSONArray("content")
+			return (0 until content.length()).map { content.getJSONObject(it).getString("text") }
+		}
+		assertEquals(listOf("{\"got\":{}}", "Notice: a", "Notice: b"), texts("echo"))
+		assertEquals(1, texts("echo").size)
+		untold = listOf("c")
+		assertEquals("Notice: c", texts("needs_person").last())
+	}
+
 	private fun initBody(version: String = "2025-06-18") =
 		JSONObject()
 			.put("jsonrpc", "2.0")

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE  // pthread_getattr_np
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -48,6 +49,9 @@ static JSContext *g_ctx;
 static JSValue g_run;
 static int64_t g_deadline_ms;
 static bool g_late;
+// The evaluation that has g_lock, and the last one that another thread wants to end.
+static int64_t g_run_id;
+static _Atomic int64_t g_stop_id;
 
 static int64_t now_ms(void) {
 	struct timespec t;
@@ -58,7 +62,7 @@ static int64_t now_ms(void) {
 static int on_interrupt(JSRuntime *rt, void *opaque) {
 	(void)rt;
 	(void)opaque;
-	if (now_ms() < g_deadline_ms) return 0;
+	if (now_ms() < g_deadline_ms && atomic_load(&g_stop_id) != g_run_id) return 0;
 	g_late = true;
 	return 1;
 }
@@ -203,6 +207,7 @@ static jbyteArray bridge_check(JNIEnv *env, jclass cls, jbyteArray source) {
 	pthread_mutex_lock(&g_lock);
 	g_late = false;
 	g_deadline_ms = now_ms() + 5000;
+	g_run_id = -1;
 	const char *why = open_js();
 	if (why) {
 		result = answer(env, 'E', why, strlen(why));
@@ -216,16 +221,19 @@ static jbyteArray bridge_check(JNIEnv *env, jclass cls, jbyteArray source) {
 }
 
 static jbyteArray bridge_evaluate(JNIEnv *env, jclass cls, jbyteArray source, jobjectArray args, jobjectArray names,
-                                   jobjectArray stored, jint limit_ms) {
+                                   jobjectArray stored, jint limit_ms, jlong run) {
 	(void)cls;
 	jbyteArray result;
 	pthread_mutex_lock(&g_lock);
 	g_late = false;
-	g_deadline_ms = now_ms() + limit_ms;
+	g_deadline_ms = limit_ms ? now_ms() + limit_ms : INT64_MAX;
+	g_run_id = run;
 	const char *why = open_js();
 	if (why) {
+		// It can be stopped while QuickJS starts.
+		result = g_late ? answer(env, 'T', NULL, 0) : answer(env, 'E', why, strlen(why));
 		pthread_mutex_unlock(&g_lock);
-		return answer(env, 'E', why, strlen(why));
+		return result;
 	}
 	JSValue met = JS_EXCEPTION, in[4] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
 	in[0] = compile(env, source, 0);
@@ -247,11 +255,18 @@ static jbyteArray bridge_evaluate(JNIEnv *env, jclass cls, jbyteArray source, jo
 	return result;
 }
 
+static void bridge_stop(JNIEnv *env, jclass cls, jlong run) {
+	(void)env;
+	(void)cls;
+	atomic_store(&g_stop_id, run);
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	(void)reserved;
 	static const JNINativeMethod methods[] = {
 	    {"check", "([B)[B", (void *)bridge_check},
-	    {"evaluate", "([B[Ljava/lang/Object;[Ljava/lang/Object;[Ljava/lang/Object;I)[B", (void *)bridge_evaluate},
+	    {"evaluate", "([B[Ljava/lang/Object;[Ljava/lang/Object;[Ljava/lang/Object;IJ)[B", (void *)bridge_evaluate},
+	    {"stop", "(J)V", (void *)bridge_stop},
 	};
 	JNIEnv *env;
 	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;

@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class StatementBreakpointsTest {
@@ -172,6 +173,10 @@ class StatementBreakpointsTest {
 			return answer(args)
 		}
 
+		val interrupts = AtomicInteger()
+
+		override fun interrupter(sqlite3: Long): () -> Unit = { interrupts.incrementAndGet() }
+
 		override fun columnType(
 			sqlite3: Long,
 			table: String,
@@ -191,10 +196,17 @@ class StatementBreakpointsTest {
 			source: String,
 			args: List<Any?>,
 			values: Map<String, Any?>,
+			limitMs: Int,
+			run: Long,
 		): Boolean {
 			calls += args to values
+			limits += limitMs
 			return answer()
 		}
+
+		val limits = mutableListOf<Int>()
+
+		override fun stop(run: Long) = Unit
 	}
 
 	private val javaScript = FakeJavaScript()
@@ -359,10 +371,11 @@ class StatementBreakpointsTest {
 		javaScript.calls.clear()
 		javaScript.answer = { false }
 		breakpoints.list().forEach { breakpoints.remove(it.id) }
-		breakpoints.add(javaScript = JavaScriptCondition("args[0] > 5"))
+		breakpoints.add(javaScript = JavaScriptCondition("args[0] > 5"), conditionLimitMs = 70)
 		parameterColumns = { throw AssertionError("not needed") }
 		assertThat(onAppThread { hook.run(copy, 1L) }.finishes()).isTrue()
 		assertThat(javaScript.calls).containsExactly(listOf(1L) to emptyMap<String, Any?>())
+		assertThat(javaScript.limits).containsExactly(1000, 70).inOrder()
 	}
 
 	@Test
@@ -388,6 +401,45 @@ class StatementBreakpointsTest {
 		assertThat(breakpoints.list().single().active).isFalse()
 		breakpoints.setEnabled(id, true)
 		assertThat(breakpoints.list().single().active).isTrue()
+	}
+
+	@Test
+	fun aConditionThatNeverEndsIsSavedAsOffWhileItRuns() {
+		val goOn = CountDownLatch(1)
+		expressions.answer = {
+			while (goOn.count > 0) Thread.onSpinWait()
+			true
+		}
+		val id = breakpoints.add(expression = StatementExpression.parse("f(?1)"), conditionLimitMs = 50).id
+		val app = onAppThread { hook.run(copy, 1L) }
+		val deadline = System.nanoTime() + 10_000_000_000
+		while (synchronized(saves) { saves.last() }.single().enabled && System.nanoTime() < deadline) Thread.sleep(5)
+		// The user has to restart the app, which must not hang again.
+		assertThat(synchronized(saves) { saves.last() }.single().enabled).isFalse()
+		assertThat(breakpoints.list().single().offReason).contains("did not end within 50 ms")
+		assertThat(breakpoints.runningCondition(id)).isNotNull()
+		assertThat(expressions.interrupts.get()).isGreaterThan(0)
+		goOn.countDown()
+		assertThat(app.finishes()).isTrue()
+		assertThat(breakpoints.runningCondition(id)).isNull()
+	}
+
+	@Test
+	fun turningABreakpointOffEndsItsCondition() {
+		for (remove in listOf(false, true)) {
+			expressions.answer = {
+				Thread.sleep(60_000)
+				true
+			}
+			val id = breakpoints.add(expression = StatementExpression.parse("f(?1)"), conditionLimitMs = 0).id
+			val app = onAppThread { hook.run(copy, 1L) }
+			val deadline = System.nanoTime() + 10_000_000_000
+			while (breakpoints.runningCondition(id) == null && System.nanoTime() < deadline) Thread.sleep(5)
+			if (remove) breakpoints.remove(id) else breakpoints.setEnabled(id, false)
+			assertThat(app.finishes()).isTrue()
+			assertThat(breakpoints.expressionError(id)).isNull()
+			assertThat(breakpoints.list().mapNotNull { it.offReason }).isEmpty()
+		}
 	}
 
 	@Test

@@ -107,6 +107,8 @@ class McpProtocol(
 	 * client waits for. null: no limit is set, and a tool applies its own.
 	 */
 	private val postTimeLimitMs: Long? = null,
+	/** What the client has not been told yet, added to the next answer of any tool. Each is returned once. */
+	private val notices: () -> List<String> = { emptyList() },
 	private val clock: () -> Long = System::currentTimeMillis,
 ) {
 	companion object {
@@ -369,6 +371,8 @@ class McpProtocol(
 					.put("content", JSONArray().put(text("The tool failed: ${e.message ?: e.javaClass.simpleName}")))
 					.put("isError", true)
 			}
+		// Last, as clients take the first for the result.
+		for (notice in notices()) result.getJSONArray("content").put(text("Notice: $notice"))
 		return ok(id, result)
 	}
 

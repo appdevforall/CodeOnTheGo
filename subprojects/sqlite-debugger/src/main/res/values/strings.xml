@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="sqlite_debugger_countdown">Code on the Go closed while an SQL breakpoint had this app paused.\n\nThis app will be stopped in %1$d s. Open Code on the Go to stop the countdown.</string>
+	<string name="sqlite_debugger_condition_stopped">SQL breakpoint %1$d was turned off: its condition took longer than %2$d ms.</string>
+	<string name="sqlite_debugger_condition_stuck">The condition of SQL breakpoint %1$d does not end, and the app waits for the result. The breakpoint was turned off. If the app stays frozen, restart the app.</string>
+	<string name="sqlite_debugger_condition_stuck_at">The condition of SQL breakpoint %1$d does not end, and the app waits at %2$s. The breakpoint was turned off. If the app stays frozen, restart the app.</string>
 </resources>

@@ -231,9 +231,11 @@ class SqliteRewriteTransformTest {
 		val bulkInsert = provider.methods.single { it.name == "bulkInsert" }.instructions
 		assertThat(bulkInsert.filterIsInstance<MethodInsnNode>().map { it.owner.substringAfterLast('/') + "." + it.name })
 			.containsExactly(
+				"LoopChecks.check",
 				"ContentArrays.inserting",
 				"ContentArrays.loaded",
 				"SQLiteDatabase.insert",
+				"LoopChecks.check",
 				"ContentArrays.leave",
 				"ContentArrays.leave",
 			).inOrder()

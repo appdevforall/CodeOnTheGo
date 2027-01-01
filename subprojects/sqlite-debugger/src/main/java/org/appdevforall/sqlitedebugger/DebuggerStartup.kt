@@ -55,10 +55,11 @@ class DebuggerStartup : ContentProvider() {
 			engine.install()
 			// Not the main thread, which a breakpoint can hold.
 			val handler = Handler(HandlerThread("sqlite-debugger-client").apply { start() }.looper)
-			val breakpoints = breakpoints(context, engine, handler, screens)
+			val notices = ConditionNotices(handler, NoticeWindow(context, screens))
+			val breakpoints = breakpoints(context, engine, handler, screens, notices)
 			thread(name = "sqlite-debugger-start", isDaemon = true) {
 				try {
-					startServer(context, engine, databaseDir, handler, breakpoints)
+					startServer(context, engine, databaseDir, handler, breakpoints, notices)
 				} catch (t: Throwable) {
 					Log.e(TAG, "could not start the server", t)
 				}
@@ -78,6 +79,7 @@ class DebuggerStartup : ContentProvider() {
 		engine: NativeDebugEngine,
 		handler: Handler,
 		screens: AppScreens,
+		notices: ConditionNotices,
 	): StatementBreakpoints {
 		// Not in the app's backup: a breakpoint would come back on another phone.
 		val file = BreakpointFile(File(context.noBackupFilesDir, BreakpointFile.NAME))
@@ -90,6 +92,7 @@ class DebuggerStartup : ContentProvider() {
 			onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
 			log = { message, t -> Log.w(TAG, message, t) },
 			strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
+			conditionNotice = notices,
 			save = file::save,
 		).apply { restore(file.load()) }
 	}
@@ -100,6 +103,7 @@ class DebuggerStartup : ContentProvider() {
 		databaseDir: File,
 		handler: Handler,
 		breakpoints: StatementBreakpoints,
+		notices: ConditionNotices,
 	) {
 		val app = appInfo(context)
 		// One line per tool call (name, timings, outcome), so a slow or cancelled call can be traced in logcat.
@@ -128,6 +132,7 @@ class DebuggerStartup : ContentProvider() {
 				"1",
 				{ UUID.randomUUID().toString() },
 				postTimeLimitMs = DatabaseTools.DEADLINE_MS,
+				notices = notices::take,
 			)
 		val http = McpHttp(protocol, { token }, log = { Log.w(TAG, it) })
 		http.start()

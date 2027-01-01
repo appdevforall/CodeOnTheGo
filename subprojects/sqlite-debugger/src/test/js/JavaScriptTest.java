@@ -1,5 +1,6 @@
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 import org.appdevforall.sqlitedebugger.engine.JavaScriptBridge;
 
 /** Host test of sqlitedbg_js.c (ADFA-7872), run by test.sh. */
@@ -7,6 +8,7 @@ public class JavaScriptTest {
 	private static final Object[] NONE = {};
 	private static int checks;
 	private static int failures;
+	private static final AtomicLong RUN = new AtomicLong();
 
 	public static void main(String[] a) throws Exception {
 		System.loadLibrary("sqlitedbgjs");
@@ -51,6 +53,30 @@ public class JavaScriptTest {
 		}
 		check(run("(() => { const a = []; for (;;) a.push('x'.repeat(100000) + a.length); })()", args, names, stored, 5000).startsWith("E"),
 				"memory has a limit");
+		met("args[0] == 5", args);
+
+		// Without a limit it runs on, until it is stopped; also one that waited for another to end.
+		String forever = "(() => { for (;;); })()";
+		String[] ended = new String[2];
+		Thread[] stopped = new Thread[2];
+		long first = RUN.get() + 1;
+		for (int i = 0; i < 2; i++) {
+			int n = i;
+			stopped[i] = new Thread(() -> ended[n] = run(forever, args, names, stored, 0));
+			stopped[i].start();
+			Thread.sleep(100);
+		}
+		JavaScriptBridge.stop(first + 7);
+		Thread.sleep(1500);
+		check(stopped[0].isAlive() && stopped[1].isAlive(), "no limit");
+		// The debugger repeats it too.
+		for (int i = 0; i < 2; i++)
+			for (int n = 0; n < 100 && stopped[i].isAlive(); n++) {
+				JavaScriptBridge.stop(first + i);
+				stopped[i].join(50);
+			}
+		is(ended[0], "T");
+		is(ended[1], "T");
 		met("args[0] == 5", args);
 
 		// Threads with small stacks, one after the other and at once.
@@ -110,7 +136,7 @@ public class JavaScriptTest {
 	}
 
 	private static String run(String source, Object[] args, Object[] names, Object[] stored, int ms) {
-		return new String(JavaScriptBridge.evaluate(source.getBytes(StandardCharsets.UTF_8), args, names, stored, ms), StandardCharsets.UTF_8);
+		return new String(JavaScriptBridge.evaluate(source.getBytes(StandardCharsets.UTF_8), args, names, stored, ms, RUN.incrementAndGet()), StandardCharsets.UTF_8);
 	}
 
 	private static void unmet(String source, Object[] args) {

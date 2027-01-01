@@ -7,14 +7,16 @@ interface ExpressionSql {
 	/**
 	 * Whether [sql], which is [StatementExpression.sql], is true with [args]. Runs before the app's statement, on its thread.
 	 *
-	 * @throws DebugEngineException also if it uses a table.
-	 * @throws ConditionTooSlowException if it took too long.
+	 * @throws DebugEngineException also if it uses a table, and after [interrupter]'s function.
 	 */
 	fun evaluate(
 		sqlite3: Long,
 		sql: String,
 		args: List<Any?>,
 	): Boolean
+
+	/** Call it on the app's thread before [evaluate]. The function it returns ends that from another thread, if it is in SQLite or sqlite-js. */
+	fun interrupter(sqlite3: Long): () -> Unit
 
 	/** What a table's column was declared as; null if nothing, or if there is no such table, as for a view. */
 	fun columnType(
@@ -25,18 +27,16 @@ interface ExpressionSql {
 }
 
 object NativeExpressionSql : ExpressionSql {
-	private val limit = ConditionLimit(1_000)
-
 	override fun evaluate(
 		sqlite3: Long,
 		sql: String,
 		args: List<Any?>,
-	): Boolean {
+	): Boolean = NativeBridge.evaluate(sqlite3, sql, args.toTypedArray())
+
+	override fun interrupter(sqlite3: Long): () -> Unit {
 		// Not one that an app's statement runs inside, as from an SQL function: that would end the app's statement too.
 		val canInterrupt = !NativeBridge.running(sqlite3)
-		return limit.run({ if (canInterrupt) NativeBridge.interruptApp(sqlite3) }) {
-			NativeBridge.evaluate(sqlite3, sql, args.toTypedArray())
-		}
+		return { if (canInterrupt) NativeBridge.interruptApp(sqlite3) }
 	}
 
 	override fun columnType(

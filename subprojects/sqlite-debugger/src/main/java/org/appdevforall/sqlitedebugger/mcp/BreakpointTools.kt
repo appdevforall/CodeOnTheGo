@@ -13,6 +13,7 @@ import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.ResultKind
+import org.appdevforall.sqlitedebugger.engine.RunningCondition
 import org.appdevforall.sqlitedebugger.engine.StatementArray
 import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
@@ -150,8 +151,7 @@ class BreakpointTools(
 										"connection. No tables or subqueries. Example that pauses about every tenth statement: " +
 										"random() % 10 = 0. It is evaluated before the statement runs, with the app's own values, " +
 										"also with slower_than_ms and the like. expression_error in list_breakpoints says if it " +
-										"failed for a statement, which then did not pause. An expression that takes over a " +
-										"second turns the breakpoint off; one of the app's functions that never returns hangs the app.",
+										"failed for a statement, which then did not pause. condition_timeout_ms limits its time.",
 								),
 							).put(
 								"javascript",
@@ -163,8 +163,18 @@ class BreakpointTools(
 										"BigInt. If it asks for a value the statement does not have, the statement does not pause; " +
 										"'price' in values tells. Works in every app. It sees only these values: no SQL, files or " +
 										"network. What it puts in globalThis stays until the app restarts or a script is stopped. For " +
-										"several statements: (() => { ...; return x; })(). One that runs over a second is stopped and " +
-										"turns the breakpoint off; off_reason says so.",
+										"several statements: (() => { ...; return x; })(). condition_timeout_ms limits its time.",
+								),
+							).put(
+								"condition_timeout_ms",
+								prop(
+									"integer",
+									"How many milliseconds expression and javascript may each take for a statement, up to " +
+										"${BreakpointJson.MAX_CONDITION_LIMIT_MS}; 0: no limit, as for an app function that waits " +
+										"for the user. The app's thread waits meanwhile. One that takes longer is stopped, the statement " +
+										"runs without a pause, and the breakpoint is turned off: the app shows that, and " +
+										"off_reason has it. Turning the breakpoint off or removing it stops its condition too. Some " +
+										"functions cannot be stopped, such as one in C. Default ${Breakpoint.DEFAULT_CONDITION_LIMIT_MS}.",
 								),
 							).put(
 								"slower_than_ms",
@@ -250,7 +260,8 @@ class BreakpointTools(
 					"breakpoint off, as when its column is gone, or one whose expression or " +
 					"javascript did not end; enable_breakpoint turns it on. " +
 					"expression_error, if not null, is why a breakpoint's expression or javascript could not be " +
-					"evaluated for a statement, which then did not pause (the last such). " +
+					"evaluated for a statement, which then did not pause (the last such). condition_running, if not null, is a condition " +
+					"that runs now while the app waits for it: for how long (ms), on which thread, and at which line of the app's. " +
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
 					"the view, trigger or WITH name that uses it), " +
@@ -669,6 +680,7 @@ class BreakpointTools(
 					condition.atCommit,
 					condition.expression,
 					condition.javaScript,
+					condition.conditionLimitMs,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -695,7 +707,7 @@ class BreakpointTools(
 		includeLibraryDatabases: Boolean,
 	): String? {
 		condition?.let { c ->
-			javaScript.check(c.text)?.let { throw McpToolError("javascript cannot be used: $it. It must be one expression.") }
+			javaScript.check(c.text)?.let { throw McpToolError("javascript cannot be used: ${whatIsWrong(c.text, it)}") }
 		}
 		val result = expression?.let(expressionCheck::check)
 		result?.error?.let { throw McpToolError(it) }
@@ -711,6 +723,16 @@ class BreakpointTools(
 			.distinct()
 			.joinToString(" ")
 			.ifEmpty { null }
+	}
+
+	/** The debugger puts a script in parentheses, so for one that ends too early [error] would name one that the user did not write. */
+	private fun whatIsWrong(
+		script: String,
+		error: String,
+	) = if (")" in error && javaScript.check("$script\n0") == null) {
+		"it ends too early, where a value must follow."
+	} else {
+		"$error. It must be one expression."
 	}
 
 	/** Returns a warning, or null. */
@@ -1096,6 +1118,14 @@ class BreakpointTools(
 		.put("off_reason", b.offReason ?: JSONObject.NULL)
 		.put("warning", warning ?: JSONObject.NULL)
 		.put("expression_error", breakpoints.expressionError(b.id) ?: JSONObject.NULL)
+		.put("condition_running", breakpoints.runningCondition(b.id)?.let(::encode) ?: JSONObject.NULL)
+
+	private fun encode(c: RunningCondition) =
+		JSONObject()
+			.put("ms", c.ms)
+			.put("thread", c.threadName)
+			.put("main_thread", c.onMainThread)
+			.put("at", c.at ?: JSONObject.NULL)
 
 	private fun encode(a: TableAccess) =
 		JSONObject()

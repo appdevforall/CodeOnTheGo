@@ -206,6 +206,19 @@ it is valid in every method.
 
 `ContentArrayRewriterTest` rewrites providers and runs them, with stand-ins for the few classes of Android that take part.
 
+## Loop checks
+
+A fourth transform (`LoopCheckVisitorFactory`), also for debuggable variants only, lets the debugger end a function of the app's
+that a breakpoint's condition called and that never returns. It adds a call of `LoopChecks.check()` before each jump backwards, and
+at the start of each method that calls something, for recursion and for a library's loop over the app's lambda. The call takes and
+returns nothing, so no stack map frame changes. Almost always it only reads a static field.
+
+It covers the app and its libraries, except requery, `androidx`, `kotlin` and `kotlinx`, whose own work an error could break off half
+way, and the debugger. Constructors have only the checks in loops, static initializers none, and a method that would get too large
+stays as it is.
+
+`LoopCheckWriterTest` adds the checks to functions that never return and ends each with the real `LoopChecks`.
+
 ## Checking a release APK
 
 `scripts/check-release-apk-no-sqlite-debugger.sh <apk>` fails when an APK carries the debugger (native library,

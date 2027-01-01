@@ -16,6 +16,8 @@ internal object BreakpointJson {
 
 	const val MAX_SLOWER_THAN_MS = 3_600_000L
 
+	const val MAX_CONDITION_LIMIT_MS = 3_600_000L
+
 	/** The values of if_write_locked. */
 	const val PAUSE = "pause"
 	const val RECORD = "record"
@@ -37,6 +39,7 @@ internal object BreakpointJson {
 		val atCommit: Boolean,
 		val expression: StatementExpression?,
 		val javaScript: JavaScriptCondition?,
+		val conditionLimitMs: Int,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -61,6 +64,10 @@ internal object BreakpointJson {
 		val expression = expressionArg(args)
 		val javaScript = javaScriptArg(args)
 		val anyValue = expression != null || javaScript != null
+		if (!anyValue && !args.isNull("condition_timeout_ms")) {
+			throw McpToolError("condition_timeout_ms is the time limit of expression and javascript, and neither is given.")
+		}
+		val limitMs = intArg(args, "condition_timeout_ms", Breakpoint.DEFAULT_CONDITION_LIMIT_MS.toLong(), 0, MAX_CONDITION_LIMIT_MS)
 		val anyPattern = sql != null || tableName != null || column != null || verbs != null || anyValue
 		if (!anyPattern && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
 			throw McpToolError(
@@ -95,11 +102,18 @@ internal object BreakpointJson {
 			atCommit,
 			expression,
 			javaScript,
+			limitMs.toInt(),
 		)
 	}
 
 	fun encodeList(breakpoints: List<Breakpoint>): String {
-		val list = breakpoints.map { encode(it).put("enabled", it.enabled) }
+		val list =
+			breakpoints.map {
+				encode(it).put("enabled", it.enabled).put(
+					"off_reason",
+					it.offReason?.takeIf { _ -> !it.enabled } ?: JSONObject.NULL,
+				)
+			}
 		return JSONObject().put("version", VERSION).put("breakpoints", JSONArray(list)).toString()
 	}
 
@@ -120,12 +134,14 @@ internal object BreakpointJson {
 				c.includeLibraryDatabases,
 				c.recordIfWriteLocked,
 				entry.getBoolean("enabled"),
+				if (entry.isNull("off_reason")) null else entry.getString("off_reason"),
 				slowerThanMs = c.slowerThanMs,
 				onlyIfFailed = c.onlyIfFailed,
 				rows = c.rows,
 				atCommit = c.atCommit,
 				expression = c.expression,
 				javaScript = c.javaScript,
+				conditionLimitMs = c.conditionLimitMs,
 			)
 		}
 	}
@@ -139,6 +155,7 @@ internal object BreakpointJson {
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("expression", b.expression?.text ?: JSONObject.NULL)
 			.put("javascript", b.javaScript?.text ?: JSONObject.NULL)
+			.put("condition_timeout_ms", if (b.expression == null && b.javaScript == null) JSONObject.NULL else b.conditionLimitMs)
 			.put("slower_than_ms", b.slowerThanMs ?: JSONObject.NULL)
 			.put("only_if_failed", b.onlyIfFailed)
 			.put("min_rows", b.rows?.first ?: JSONObject.NULL)

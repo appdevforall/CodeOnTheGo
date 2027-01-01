@@ -43,6 +43,7 @@ class BreakpointFileTest {
 			b.atCommit,
 			b.expression?.text,
 			b.javaScript?.text,
+			b.conditionLimitMs,
 			b.expression?.sql,
 			b.expression?.values,
 			b.enabled,
@@ -70,6 +71,18 @@ class BreakpointFileTest {
 				Breakpoint(11, null, null, null, false, rows = 1_000..Long.MAX_VALUE),
 				Breakpoint(12, regex("a"), null, null, false, atCommit = true),
 				Breakpoint(14, null, null, null, false, javaScript = JavaScriptCondition("args[0] > \"\u00e9\" // x")),
+				Breakpoint(16, null, null, null, false, javaScript = JavaScriptCondition("1"), conditionLimitMs = 0),
+				Breakpoint(
+					15,
+					null,
+					null,
+					null,
+					false,
+					enabled = false,
+					offReason = "too slow",
+					javaScript = JavaScriptCondition("1"),
+					conditionLimitMs = 70,
+				),
 				Breakpoint(13, null, null, null, false, expression = StatementExpression.parse(":a > ?2 -- \"\u00e9\"")),
 			)
 		file.save(all)
@@ -78,7 +91,7 @@ class BreakpointFileTest {
 	}
 
 	@Test
-	fun whyTheDebuggerTurnedOneOffIsNotSaved() {
+	fun oneThatIsOffForThisProcessIsSavedAsOn() {
 		file.save(listOf(Breakpoint(1, regex("a"), null, null, false, offReason = "gone", restored = true)))
 
 		assertThat(file.load().single().active).isTrue()

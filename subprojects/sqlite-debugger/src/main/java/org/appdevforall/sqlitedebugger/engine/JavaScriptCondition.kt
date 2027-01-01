@@ -12,7 +12,10 @@ internal object JavaScriptBridge {
 	@JvmStatic
 	external fun check(source: ByteArray): ByteArray
 
-	/** `1` if it is true, `0` if not or if it asks for a value the statement lacks, `T` if it took too long, or `E` and an error. */
+	/**
+	 * `1` if it is true, `0` if not or if it asks for a value the statement lacks, `T` if it took too long or was stopped, or `E` and an
+	 * error. [limitMs] can be 0 for none. [run] is for [stop].
+	 */
 	@JvmStatic
 	external fun evaluate(
 		source: ByteArray,
@@ -20,7 +23,12 @@ internal object JavaScriptBridge {
 		names: Array<Any?>,
 		stored: Array<Any?>,
 		limitMs: Int,
+		run: Long,
 	): ByteArray
+
+	/** Ends the evaluation with this number if it runs. A script that waits for another's end is not stopped: call it again. */
+	@JvmStatic
+	external fun stop(run: Long)
 }
 
 /** Runs a [JavaScriptCondition], with the values of one statement and nothing else. */
@@ -30,6 +38,8 @@ interface JavaScript {
 
 	/**
 	 * @param values by the column each goes with, for `values.price`.
+	 * @param limitMs 0 for none. The time it waits for another thread's script does not count.
+	 * @param run a number of its own, above 0, for [stop].
 	 * @throws ConditionTooSlowException
 	 * @throws IllegalStateException with the message of a JavaScript error.
 	 */
@@ -37,12 +47,15 @@ interface JavaScript {
 		source: String,
 		args: List<Any?>,
 		values: Map<String, Any?>,
+		limitMs: Int,
+		run: Long,
 	): Boolean
+
+	/** Ends a script from another thread; [evaluate] then throws. */
+	fun stop(run: Long)
 }
 
 object QuickJs : JavaScript {
-	private const val LIMIT_MS = 1_000
-
 	override fun check(source: String): String? {
 		val answer = text(JavaScriptBridge.check(source.toByteArray(Charsets.UTF_8)))
 		return if (answer.startsWith("E")) answer.drop(1) else null
@@ -52,17 +65,21 @@ object QuickJs : JavaScript {
 		source: String,
 		args: List<Any?>,
 		values: Map<String, Any?>,
+		limitMs: Int,
+		run: Long,
 	): Boolean {
 		val names = values.keys.toTypedArray<Any?>()
 		val stored = values.values.toTypedArray()
-		val answer = text(JavaScriptBridge.evaluate(source.toByteArray(Charsets.UTF_8), args.toTypedArray(), names, stored, LIMIT_MS))
+		val answer = text(JavaScriptBridge.evaluate(source.toByteArray(Charsets.UTF_8), args.toTypedArray(), names, stored, limitMs, run))
 		return when (answer[0]) {
 			'1' -> true
 			'0' -> false
-			'T' -> throw ConditionTooSlowException(LIMIT_MS)
+			'T' -> throw ConditionTooSlowException(limitMs)
 			else -> throw IllegalStateException(answer.drop(1))
 		}
 	}
+
+	override fun stop(run: Long) = JavaScriptBridge.stop(run)
 
 	private fun text(answer: ByteArray) = String(answer, Charsets.UTF_8)
 }

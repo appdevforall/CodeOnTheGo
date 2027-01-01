@@ -6,6 +6,7 @@ import com.android.build.api.variant.ApplicationVariant
 import com.android.build.api.variant.Component
 import org.adfa.constants.KOTLIN_VERSION
 import org.appdevforall.codeonthego.gradle.sqlite.ContentArrayVisitorFactory
+import org.appdevforall.codeonthego.gradle.sqlite.LoopCheckVisitorFactory
 import org.appdevforall.codeonthego.gradle.sqlite.RoomArrayVisitorFactory
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED
@@ -18,7 +19,8 @@ import java.lang.reflect.Method
  * Adds the SQLite debugger (ADFA-7131) to the debuggable variants of an Android application, as
  * [LogSenderPlugin] does for LogSender. [AndroidIDEGradlePlugin] applies it only when the project
  * sets [PROPERTY_SQLITE_DEBUGGER_ENABLED] to `true`. In those variants it also has Room and the content providers tell the
- * debugger which array they store ([RoomArrayVisitorFactory], [ContentArrayVisitorFactory]).
+ * debugger which array they store ([RoomArrayVisitorFactory], [ContentArrayVisitorFactory]), and lets the debugger end a function of
+ * the app's that a breakpoint called ([LoopCheckVisitorFactory]).
  *
  * Fails the build when the AAR is not there: the project opted in, and a build that quietly drops
  * the debugger leaves the user wondering why no database shows up.
@@ -66,6 +68,10 @@ class SqliteDebuggerPlugin : Plugin<Project> {
 				) {}
 				variant.instrumentation.transformClassesWith(
 					ContentArrayVisitorFactory::class.java,
+					InstrumentationScope.ALL,
+				) {}
+				variant.instrumentation.transformClassesWith(
+					LoopCheckVisitorFactory::class.java,
 					InstrumentationScope.ALL,
 				) {}
 				variant.requireRuntimeConfiguration {

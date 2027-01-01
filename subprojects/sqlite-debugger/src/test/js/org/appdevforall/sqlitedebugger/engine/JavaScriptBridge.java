@@ -4,5 +4,7 @@ package org.appdevforall.sqlitedebugger.engine;
 public class JavaScriptBridge {
 	public static native byte[] check(byte[] source);
 
-	public static native byte[] evaluate(byte[] source, Object[] args, Object[] names, Object[] stored, int limitMs);
+	public static native byte[] evaluate(byte[] source, Object[] args, Object[] names, Object[] stored, int limitMs, long run);
+
+	public static native void stop(long run);
 }
