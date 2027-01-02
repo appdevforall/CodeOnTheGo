@@ -23,6 +23,7 @@ import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.models.CompletionItem
 import org.appdevforall.codeonthego.projects.IProjectManager
+import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
 /**
@@ -33,6 +34,8 @@ import java.nio.file.Path
 abstract class AdvancedJavaEditHandler(
 	protected val file: Path,
 ) : BaseJavaEditHandler() {
+	private val log = LoggerFactory.getLogger(AdvancedJavaEditHandler::class.java)
+
 	override fun performEdits(
 		item: CompletionItem,
 		editor: CodeEditor,
@@ -41,9 +44,15 @@ abstract class AdvancedJavaEditHandler(
 		column: Int,
 		index: Int,
 	) {
-		val compiler = JavaCompilerProvider.forFile(file) ?: return
-		performEdits(compiler, editor, item)
+		// Runs on the main thread when a completion is applied, so it must not wait for a project reset.
+		val compiler = JavaCompilerProvider.forFileIfReady(file)
+		if (compiler != null) {
+			performEdits(compiler, editor, item)
+		} else {
+			log.warn("Java compiler not ready; skipped the edits for completion '{}'", item.ideLabel)
+		}
 
+		// The completion's text is already in; its command (such as signature help) still applies.
 		executeCommand(editor, item.command)
 	}
 

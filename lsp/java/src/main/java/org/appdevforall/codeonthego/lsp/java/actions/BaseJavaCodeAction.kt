@@ -76,7 +76,12 @@ abstract class BaseJavaCodeAction : EditorActionItem {
 		data: ActionData,
 		result: Rewrite,
 	) {
-		val compiler = data.requireCompiler()
+		// Called from postExec, on the main thread.
+		val compiler =
+			data.compilerIfReady() ?: run {
+				onPerformCodeActionFailed(data)
+				return
+			}
 
 		val actions =
 			try {
@@ -111,6 +116,12 @@ abstract class BaseJavaCodeAction : EditorActionItem {
 			"Cannot get compiler instance. Unable to find module for file: ${requireFile().name}"
 		}
 		return JavaCompilerProvider.get(module, requireFile())
+	}
+
+	/** [requireCompiler] for the main thread: null instead of waiting for a project reset. */
+	protected fun ActionData.compilerIfReady(): JavaCompilerService? {
+		val module = IProjectManager.getInstance().findModuleForFile(requireFile(), false) ?: return null
+		return JavaCompilerProvider.getIfReady(module, requireFile().toPath())
 	}
 }
 
