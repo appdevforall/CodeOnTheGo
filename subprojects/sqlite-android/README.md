@@ -77,7 +77,16 @@ Query results and what a transaction guarantees are the same. What can differ:
 
 - The `-wal` file can grow about ten times larger between checkpoints. On both, it is cut back to 512 KiB when the log is reset, and it can grow past the interval while a long read holds a checkpoint back.
 - Checkpoints are rarer, but each can have more to copy, so the commit that triggers one can take longer.
-- More recent commits can be in the `-wal` file only. Code that copies a database must copy the `-wal` file with it, or run `PRAGMA wal_checkpoint(TRUNCATE)` first and check that it was not busy. That is true on Android too, but a copy that leaves the log out can lose more here.
+- More recent commits can be in the `-wal` file only. A copy of the database that leaves the log out loses them: that is true on Android too, but it can lose more here.
+
+To back up or copy a database:
+
+- Copy its files only while nothing can write to it or checkpoint it, or the copy can be corrupt or miss commits. Close every connection, in every process, and keep them closed until the copy is finished. If a `-wal` file is still there (or a `-journal` file, when WAL is off), copy it too, under the copy's name plus the same suffix: after a crash it can hold what SQLite needs to recover the database. Before you reuse a copy's name, delete the older copy with its `-wal` and `-journal` files.
+- If the database has to stay open, run `VACUUM INTO 'path'` with `execSQL`, outside a transaction and off the main thread. It writes a consistent copy, with the commits that are still in the log. The file must not exist yet; if the command is interrupted, delete what it wrote. While it runs:
+  - Writes through the same `SQLiteDatabase` wait until it finishes. When WAL is off, reads through it wait too.
+  - Another connection (a second `SQLiteDatabase`, or another process) can keep writing in WAL mode. When WAL is off, its writes wait, and fail with "database is locked" if the copy is still running when the connection's busy timeout ends (2.5 seconds by default). While a write waits, other connections' reads can wait or fail too.
+
+`PRAGMA wal_checkpoint(TRUNCATE)` alone does not make an open database safe to copy: the next write starts a new log.
 
 An app that wants Android's interval runs `PRAGMA wal_autocheckpoint=100` with `rawQuery` inside a transaction, and reads the row it returns. In WAL mode a `rawQuery` outside a transaction can run on a read connection, and the interval that counts is the one of the connection that commits. The setting is not stored in the file, so set it each time the database is opened. We have not measured the speed of the two intervals.
 
