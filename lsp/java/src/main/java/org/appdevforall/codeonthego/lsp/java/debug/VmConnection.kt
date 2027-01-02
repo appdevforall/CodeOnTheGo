@@ -12,6 +12,7 @@ import org.appdevforall.codeonthego.lsp.java.debug.utils.EvaluationContext
  * @property client The client model for the VM, containing basic metadata.
  * @property vm The connected VM.
  * @property eventHandler The event handler for the VM, if it supports events.
+ * @property runControl Decides when the stopped app may go on.
  */
 internal data class VmConnection(
 	val client: RemoteClient,
@@ -19,6 +20,7 @@ internal data class VmConnection(
 	val threadState: ThreadState = ThreadState(vm),
 	val eventHandler: EventHandler? = null,
 	val evalContext: EvaluationContext = EvaluationContext(),
+	val runControl: RunControl = RunControl(vm, threadState),
 ) : AutoCloseable {
 	val isHandlingEvents: Boolean
 		get() = eventHandler != null

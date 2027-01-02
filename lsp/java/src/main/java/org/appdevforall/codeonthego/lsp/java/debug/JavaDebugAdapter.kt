@@ -138,6 +138,8 @@ internal class JavaDebugAdapter :
 
 	fun evalContext() = connVm().evalContext
 
+	fun runControl() = connVm().runControl
+
 	override suspend fun connectDebugClient(client: IDebugClient): DebugClientConnectionResult {
 		val listeningConnectors = vmm.listeningConnectors()
 		listeningConnectors.forEach { conn ->
@@ -275,10 +277,10 @@ internal class JavaDebugAdapter :
 			try {
 				logger.debug("resuming client: {}", client.name)
 				vm.evalContext.cancelAllPending()
-				vm.vm.resume()
+				vm.runControl.resume()
 				true
 			} catch (e: Throwable) {
-				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
+				logger.error("Failed to resume VM '{}'", vm.client.name, e)
 				false
 			}
 		} ?: false
@@ -436,7 +438,10 @@ internal class JavaDebugAdapter :
 			)
 		}
 
-	override suspend fun step(request: StepRequestParams): StepResponse =
+	override suspend fun step(
+		request: StepRequestParams,
+		onStart: () -> Unit,
+	): StepResponse =
 		withContext(Dispatchers.IO) {
 			logger.debug("step: {}", request)
 
@@ -451,36 +456,62 @@ internal class JavaDebugAdapter :
 				return@withContext StepResponse(StepResult.Failure("Step support is not enabled"))
 			}
 
-			val suspendedThread =
-				vm.threadState.current
+			val stop =
+				vm.runControl.currentStop
 					?: return@withContext StepResponse(StepResult.Failure("No thread is currently suspended"))
 
-			// Verify thread is actually suspended
-			val suspendCount = suspendedThread.thread.suspendCount()
-			logger.debug("Thread {} suspend count: {}", suspendedThread.thread.name(), suspendCount)
-
-			if (suspendCount == 0) {
-				return@withContext StepResponse(StepResult.Failure("Thread is not suspended"))
-			}
-
-			logger.debug("Step {} thread {}", request.type, suspendedThread.thread.name())
-
-			val req =
-				createStepRequest(
-					vm = vm.vm,
-					thread = suspendedThread.thread,
-					depth = request.type.asDepthInt(),
-					suspendPolicy = EventRequest.SUSPEND_ALL,
-					countFilter = request.countFilter,
-				)
-
-			req.enable()
-			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			suspendedThread.thread.resume()
-			vm.threadState.invalidateAll()
-
-			return@withContext StepResponse(StepResult.Success)
+			val started = vm.runControl.step(stop) { goOn -> startStep(vm, stop.thread, request, onStart, goOn) }
+			StepResponse(
+				if (started) {
+					StepResult.Success
+				} else {
+					StepResult.Failure("The app is not stopped there any more, or a variable takes too long to read")
+				},
+			)
 		}
+
+	/** Starts a step in [stopped]. Runs under the lock of [RunControl], so that nothing changes in between. */
+	private fun startStep(
+		vm: VmConnection,
+		stopped: ThreadInfo,
+		request: StepRequestParams,
+		onStart: () -> Unit,
+		goOn: () -> Unit,
+	): Boolean {
+		val thread = stopped.thread
+		val suspendCount = thread.suspendCount()
+		logger.debug("Thread {} suspend count: {}", thread.name(), suspendCount)
+		if (suspendCount == 0) {
+			return false
+		}
+
+		logger.debug("Step {} thread {}", request.type, thread.name())
+		vm.evalContext.cancelPendingForThread(thread)
+
+		val req =
+			createStepRequest(
+				vm = vm.vm,
+				thread = thread,
+				depth = request.type.asDepthInt(),
+				suspendPolicy = EventRequest.SUSPEND_ALL,
+				countFilter = request.countFilter,
+			)
+
+		try {
+			req.enable()
+			// First: the client can hear of the next stop at once.
+			onStart()
+			// The whole app, as jdb does: the stop has suspended every thread. If only this one went on, the
+			// user's Resume would not free the others, and the app would hang.
+			goOn()
+		} catch (e: Throwable) {
+			// The app is still stopped, and this step must not end later.
+			runCatching { vm.vm.eventRequestManager().deleteEventRequest(req) }
+				.onFailure { logger.warn("Failed to delete the step request", it) }
+			throw e
+		}
+		return true
+	}
 
 	override suspend fun threadInfo(request: ThreadInfoRequestParams): ThreadInfoResponse {
 		val vm = connVm()
@@ -578,6 +609,7 @@ internal class JavaDebugAdapter :
 			thread.suspendCount(),
 		)
 
+		if (!vm.runControl.stopped(thread)) return
 		listenerState.client.onBreakpointHit(
 			event =
 				BreakpointHitEvent(
@@ -600,6 +632,7 @@ internal class JavaDebugAdapter :
 			return false
 		}
 
+		if (!vm.runControl.stopped(thread)) return true
 		listenerState.client.onStep(
 			event =
 				LspStepEvent(

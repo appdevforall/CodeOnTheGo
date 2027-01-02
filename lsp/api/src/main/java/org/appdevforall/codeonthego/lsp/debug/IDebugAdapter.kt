@@ -69,8 +69,16 @@ interface IDebugAdapter {
 
 	/**
 	 * Step through a suspended program.
+	 *
+	 * @param onStart Called right before the program goes on, on a background thread and under a lock of
+	 * the debugger, so it must not wait for anything. It is not called when the step does not start: the
+	 * program is then still stopped in the same place, or something else let it go on. If the program
+	 * cannot go on after this call, [step] throws, and the caller must undo what it did here.
 	 */
-	suspend fun step(request: StepRequestParams): StepResponse
+	suspend fun step(
+		request: StepRequestParams,
+		onStart: () -> Unit = {},
+	): StepResponse
 
 	/**
 	 * Get the information about a thread.

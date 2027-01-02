@@ -194,12 +194,9 @@ class IDEDebugClientImpl(
 			return@withClient
 		}
 
-		cancelThreadInfoJob()
 		val previousState = connectionState
-		connectionState = DebuggerConnectionState.ATTACHED
-		breakpoints.unhighlightHighlightedLocation()
-
 		clientScope.launch {
+			var started = false
 			val params =
 				StepRequestParams(
 					remoteClient = client,
@@ -209,7 +206,14 @@ class IDEDebugClientImpl(
 
 			val result =
 				try {
-					client.adapter.step(params).result
+					client.adapter
+						.step(params) {
+							// Not earlier: a step can wait, or not start at all. Then the app is still stopped here.
+							started = true
+							cancelThreadInfoJob()
+							connectionState = DebuggerConnectionState.ATTACHED
+							breakpoints.unhighlightHighlightedLocation()
+						}.result
 				} catch (e: CancellationException) {
 					throw e
 				} catch (e: Exception) {
@@ -219,7 +223,7 @@ class IDEDebugClientImpl(
 			if (result != StepResult.Success) {
 				logger.error("Failed to perform step action, result={}", result)
 				// VM did not move: undo the optimistic ATTACHED unless a stop event already replaced it.
-				if (connectionState == DebuggerConnectionState.ATTACHED) {
+				if (started && connectionState == DebuggerConnectionState.ATTACHED) {
 					connectionState = previousState
 					launchUpdateThreadInfo(client)
 				}
