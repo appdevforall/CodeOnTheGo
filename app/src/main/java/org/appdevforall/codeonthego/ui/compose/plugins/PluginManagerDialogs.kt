@@ -98,29 +98,41 @@ fun UninstallConfirmationDialog(
 @Composable
 fun PluginDetailsDialog(
 	plugin: PluginInfo,
+	hasReadme: Boolean,
+	hasDocumentation: Boolean,
+	onOpenReadme: () -> Unit,
+	onOpenDocumentation: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
 	AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(plugin.metadata.name) },
 		text = {
-			SelectionContainer {
-				Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-					DetailRow(stringResource(R.string.label_plugin_name), plugin.metadata.name)
-					DetailRow(stringResource(R.string.label_plugin_id), plugin.metadata.id)
-					DetailRow(stringResource(R.string.label_plugin_version), plugin.metadata.version)
-					DetailRow(stringResource(R.string.label_plugin_author), plugin.metadata.author)
-					DetailRow(stringResource(R.string.label_plugin_description), plugin.metadata.description)
-					DetailRow(stringResource(R.string.label_plugin_min_ide_version), plugin.metadata.minIdeVersion)
-					// Absent on a .cgp built before ADFA-5394; showing an empty row would read as
-					// "built from nothing" rather than "this build predates provenance".
-					plugin.metadata.vcsRevision?.let {
-						DetailRow(stringResource(R.string.label_plugin_built_from), it)
+			Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+				if (hasReadme) {
+					TextButton(onClick = onOpenReadme) { Text(stringResource(R.string.plugin_open_readme)) }
+				}
+				if (hasDocumentation) {
+					TextButton(onClick = onOpenDocumentation) { Text(stringResource(R.string.plugin_open_documentation)) }
+				}
+				SelectionContainer {
+					Column {
+						DetailRow(stringResource(R.string.label_plugin_name), plugin.metadata.name)
+						DetailRow(stringResource(R.string.label_plugin_id), plugin.metadata.id)
+						DetailRow(stringResource(R.string.label_plugin_version), plugin.metadata.version)
+						DetailRow(stringResource(R.string.label_plugin_author), plugin.metadata.author)
+						DetailRow(stringResource(R.string.label_plugin_description), plugin.metadata.description)
+						DetailRow(stringResource(R.string.label_plugin_min_ide_version), plugin.metadata.minIdeVersion)
+						// Absent on a .cgp built before ADFA-5394; showing an empty row would read as
+						// "built from nothing" rather than "this build predates provenance".
+						plugin.metadata.vcsRevision?.let {
+							DetailRow(stringResource(R.string.label_plugin_built_from), it)
+						}
+						plugin.metadata.buildTimestamp?.let {
+							DetailRow(stringResource(R.string.label_plugin_built_at), it)
+						}
+						DetailRow(stringResource(R.string.plugin_permissions), plugin.metadata.permissions.joinToString(", "))
 					}
-					plugin.metadata.buildTimestamp?.let {
-						DetailRow(stringResource(R.string.label_plugin_built_at), it)
-					}
-					DetailRow(stringResource(R.string.plugin_permissions), plugin.metadata.permissions.joinToString(", "))
 				}
 			}
 		},

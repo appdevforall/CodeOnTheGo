@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.repositories
 import android.net.Uri
 import org.appdevforall.codeonthego.plugins.PluginInfo
 import org.appdevforall.codeonthego.plugins.PluginMetadata
+import org.appdevforall.codeonthego.plugins.manager.documentation.PluginOfflineDocs
 import java.io.File
 
 /**
@@ -52,6 +53,15 @@ interface PluginRepository {
 	 * Reload all plugins
 	 */
 	suspend fun reloadPlugins(): Result<Unit>
+
+	/** Which offline docs the installed plugin [pluginId] carries. */
+	suspend fun getOfflineDocs(pluginId: String): Result<PluginOfflineDocs>
+
+	/** Renders the installed plugin [pluginId]'s readme as an HTML page and returns the page. */
+	suspend fun prepareReadmePage(pluginId: String): Result<File>
+
+	/** Extracts the installed plugin [pluginId]'s HTML documentation and returns its index page. */
+	suspend fun prepareDocumentationPage(pluginId: String): Result<File>
 
 	/**
 	 * Check if plugin manager is available
