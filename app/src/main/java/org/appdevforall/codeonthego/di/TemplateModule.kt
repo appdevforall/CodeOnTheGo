@@ -1,5 +1,7 @@
 package org.appdevforall.codeonthego.di
 
+import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.repositories.TemplateCollectionRepository
 import org.appdevforall.codeonthego.repositories.TemplateRepository
 import org.appdevforall.codeonthego.repositories.TemplateRepositoryImpl
@@ -27,6 +29,13 @@ val templateModule =
 			TemplateManagerViewModel(
 				templateRepository = get(),
 				collectionInstalls = get<TemplateCollectionRepository>().installs,
+				isBundledTemplate = { fileName ->
+					BundledAddonsRecord
+						.inFilesDir(IDEApplication.cachedFilesDir)
+						.read()
+						?.templateFiles
+						?.contains(fileName) == true
+				},
 			)
 		}
 	}

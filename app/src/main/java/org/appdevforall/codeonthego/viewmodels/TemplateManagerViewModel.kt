@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.viewmodels
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.repositories.TemplateRepository
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
@@ -26,6 +28,8 @@ import org.appdevforall.codeonthego.ui.models.TemplateManagerUiState
 class TemplateManagerViewModel(
 	private val templateRepository: TemplateRepository,
 	collectionInstalls: Flow<Unit>,
+	// Whether an installed template file (by file name) came with the app (ADFA-7240). Reads a file, so IO only.
+	private val isBundledTemplate: (String) -> Boolean,
 ) : ViewModel() {
 	private companion object {
 		private const val TAG = "TemplateManagerViewModel"
@@ -140,7 +144,8 @@ class TemplateManagerViewModel(
 
 	private fun showUninstallConfirmation(item: CgtFileItem) {
 		viewModelScope.launch {
-			_uiEffect.send(TemplateManagerUiEffect.ShowUninstallConfirmation(item))
+			val bundled = item.installed && withContext(Dispatchers.IO) { isBundledTemplate(item.file.name) }
+			_uiEffect.send(TemplateManagerUiEffect.ShowUninstallConfirmation(item, bundled))
 		}
 	}
 

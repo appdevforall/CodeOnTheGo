@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.di
 
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.forgetLoadFailure
 import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences
@@ -58,6 +59,13 @@ val pluginModule =
 				filesDir = IDEApplication.cachedFilesDir,
 				connectivityObserver = get(),
 				isOfflineModeEnabled = { BuildPreferences.isOfflineEnabled },
+				isBundledPlugin = { id ->
+					BundledAddonsRecord
+						.inFilesDir(IDEApplication.cachedFilesDir)
+						.read()
+						?.pluginIds
+						?.contains(id) == true
+				},
 			)
 		}
 
