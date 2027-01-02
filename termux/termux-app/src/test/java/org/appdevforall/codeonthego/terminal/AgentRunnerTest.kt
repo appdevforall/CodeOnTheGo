@@ -31,21 +31,36 @@ class AgentRunnerTest {
 		val output: String,
 	)
 
-	/** What the runner writes to the terminal for command [id], before the terminal reads it. */
-	private fun rawOutput(id: String): String {
+	/**
+	 * What the runner writes to the terminal for command [id], before the terminal reads it, with
+	 * [firstOnPath] searched for programs first and [bashEnv] as BASH_ENV.
+	 */
+	private fun rawOutput(
+		id: String,
+		firstOnPath: File? = null,
+		bashEnv: File? = null,
+	): String {
 		val process =
 			ProcessBuilder(BASH, File(tmp.root, "agent-run").path, id)
-				.apply { environment()["HOME"] = tmp.root.path }
-				.redirectErrorStream(true)
+				.apply {
+					environment()["HOME"] = tmp.root.path
+					firstOnPath?.let { environment()["PATH"] = "${it.path}:${environment()["PATH"]}" }
+					bashEnv?.let { environment()["BASH_ENV"] = it.path }
+				}.redirectErrorStream(true)
 				.start()
 		val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
 		process.waitFor()
 		return output
 	}
 
-	private fun run(id: String): Run {
+	/** Runs command [id] as a session would, with [firstOnPath] searched for programs first and [bashEnv] as BASH_ENV. */
+	private fun run(
+		id: String,
+		firstOnPath: File? = null,
+		bashEnv: File? = null,
+	): Run {
 		// A pty turns \n into \r\n on the way out; the pipe here does not.
-		val bytes = rawOutput(id).replace("\n", "\r\n").toByteArray()
+		val bytes = rawOutput(id, firstOnPath, bashEnv).replace("\n", "\r\n").toByteArray()
 
 		val marks = mutableListOf<ShellIntegrationMark>()
 		lateinit var terminal: TerminalEmulator
@@ -211,6 +226,30 @@ class AgentRunnerTest {
 	}
 
 	@Test
+	fun failglobFromBashEnvStillReportsTheEnd() = shellOptionsFromBashEnvStillReportTheEnd("shopt -s failglob")
+
+	@Test
+	fun nullglobAndNounsetFromBashEnvStillReportTheEnd() = shellOptionsFromBashEnvStillReportTheEnd("shopt -s nullglob; set -u")
+
+	/**
+	 * A BASH_ENV turning on [options] runs in the runner itself. By the end, the cleanup's pattern
+	 * matches nothing, which these options turn into an error.
+	 */
+	private fun shellOptionsFromBashEnvStillReportTheEnd(options: String) {
+		val bashEnv = tmp.newFile("bash-env").apply { writeText("$options\n") }
+		val id = runner.prepare("exit 3", null)
+
+		val run = run(id, bashEnv = bashEnv)
+
+		assertThat(run.marks.map { it.kind })
+			.containsExactly(ShellIntegrationMark.Kind.OUTPUT_START, ShellIntegrationMark.Kind.COMMAND_FINISHED)
+			.inOrder()
+		assertThat(run.marks.last().exitCode).isEqualTo(3)
+		assertThat(run.output).isEqualTo("\$ exit 3")
+		assertThat(tmp.root.list()).asList().containsExactly("agent-run", "bash-env")
+	}
+
+	@Test
 	fun marksGiveTheRunnersPid() {
 		val run = run(runner.prepare("true", null))
 
@@ -269,6 +308,93 @@ class AgentRunnerTest {
 		assertThat(run.marks.single().exitCode).isEqualTo(1)
 		assertThat(tmp.root.list()).asList().containsExactly("agent-run")
 	}
+
+	@Test
+	fun withdrawRemovesEveryFileOfTheCommand() {
+		val id = runner.prepare("true", null)
+		// A file a newer AgentRunner might add.
+		File(tmp.root, "$id.new").writeText("true")
+
+		assertThat(runner.withdraw(id)).isTrue()
+
+		assertThat(filesOf(id)).isEmpty()
+	}
+
+	@Test
+	fun discardRemovesEveryFileOfTheCommandAndNothingElse() {
+		val other = runner.prepare("true", null)
+		val id = runner.prepare("true", null)
+		// Left by a runner stopped after taking it, and a file a newer AgentRunner might add.
+		File(tmp.root, "$id.run").writeText("true")
+		File(tmp.root, "$id.new").writeText("true")
+		File(tmp.root, "${id}x.cmd").writeText("true")
+		File(tmp.root, ".profile").writeText("")
+
+		runner.discard(id)
+
+		assertThat(tmp.root.list()).asList().containsExactly("agent-run", "$other.cmd", "$other.dir", "$other.show", "${id}x.cmd", ".profile")
+	}
+
+	@Test
+	fun idUnlikeThoseItMakesDeletesNothing() {
+		runner.prepare("true", null)
+		val bystanders = listOf(".profile", "..x", "x.cmd").onEach { File(tmp.root, it).writeText("") }
+
+		for (id in listOf("", ".", "..", "*", "x/..")) {
+			runner.discard(id)
+			run(id)
+		}
+
+		assertThat(tmp.root.list()).asList().containsAtLeastElementsIn(bystanders)
+	}
+
+	@Test
+	fun commandInterruptedBeforeTheRunnerTakesItLeavesNoFiles() = interruptedCommandLeavesNoFiles("mv", beforeItsWork = true)
+
+	@Test
+	fun commandInterruptedJustAfterTheRunnerTakesItLeavesNoFiles() = interruptedCommandLeavesNoFiles("mv", beforeItsWork = false)
+
+	@Test
+	fun commandInterruptedWhileTheRunnerReadsItLeavesNoFiles() = interruptedCommandLeavesNoFiles("cat", beforeItsWork = false)
+
+	/**
+	 * Runs a command whose runner gets Ctrl-C while [tool] runs, as a terminal sends it to the runner
+	 * and its child together: before or after [tool] does its work.
+	 */
+	private fun interruptedCommandLeavesNoFiles(
+		tool: String,
+		beforeItsWork: Boolean,
+	) {
+		assumeCtrlCCanBeSent()
+		val other = runner.prepare("true", null)
+		val id = runner.prepare("echo ran", null)
+		val work = "/bin/$tool \"\$@\""
+		val ctrlC = "kill -INT \"\$PPID\"; kill -INT \$\$"
+		val bin = File(tmp.root, "bin").apply { mkdirs() }
+		File(bin, tool).apply {
+			writeText("#!/bin/sh\n" + if (beforeItsWork) "$ctrlC\n$work\n" else "$work\n$ctrlC\n")
+			setExecutable(true)
+		}
+
+		val run = run(id, firstOnPath = bin)
+
+		// It ended before its output started, so it never ran. Its exit code is ADFA-7633's.
+		assertThat(run.marks.map { it.kind }).containsExactly(ShellIntegrationMark.Kind.COMMAND_FINISHED)
+		assertThat(filesOf(id)).isEmpty()
+		assertThat(filesOf(other)).containsAtLeast("$other.cmd", "$other.dir")
+	}
+
+	private fun assumeCtrlCCanBeSent() {
+		assumeTrue("needs /bin/sh, /bin/mv and /bin/cat", listOf("sh", "mv", "cat").all { File("/bin/$it").canExecute() })
+		// A JVM started with SIGINT ignored, such as a Gradle daemon started in the background, passes
+		// that on to bash, which cannot undo it.
+		val probe = ProcessBuilder(BASH, "-c", "kill -INT \$\$; echo alive").redirectErrorStream(true).start()
+		val survived = probe.inputStream.readBytes().toString(Charsets.UTF_8).contains("alive")
+		probe.waitFor()
+		assumeTrue("SIGINT does not reach this JVM's children", !survived)
+	}
+
+	private fun filesOf(id: String) = tmp.root.list().orEmpty().filter { it.startsWith("$id.") }
 
 	@Test
 	fun commandTheRunnerTookCannotBeWithdrawn() {

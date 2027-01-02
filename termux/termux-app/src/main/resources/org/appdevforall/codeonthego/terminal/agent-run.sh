@@ -13,8 +13,24 @@ mark() {
 	printf '\033]133;%s;cogo-id=%s;cogo-pid=%s\007' "$1" "$id" "$$"
 }
 
-# Set first, so every way out reports an exit code.
-trap 'mark "D;$?"' EXIT
+# Deletes whatever files of this command are left. By id rather than by name, so a file AgentRunner
+# adds later goes too; only for an id like AgentRunner's, so the pattern cannot reach other files;
+# and in a subshell with the shell's defaults for globbing and unset variables, should a BASH_ENV
+# have changed them: with failglob, or nullglob and -u, a pattern matching nothing would stop the
+# EXIT trap before it reports the exit code.
+leftovers() (
+	case $id in '' | *[!A-Za-z0-9_-]*) exit 0 ;; esac
+	set +fu
+	shopt -u failglob nullglob nocaseglob
+	set -- "$dir/$id".*
+	[ -e "$1" ] || exit 0
+	rm -f -- "$@"
+)
+
+# Set first, so every way out reports an exit code and leaves no files behind, a Ctrl-C before
+# the command starts included. INT is ignored while it cleans up, so a second Ctrl-C cannot stop it
+# halfway.
+trap 'status=$?; trap "" INT; leftovers; mark "D;$status"' EXIT
 
 # Taken by a rename, which AgentRunner.withdraw cannot race: either this run or the Terminal gets it.
 mv -- "$dir/$id.cmd" "$dir/$id.run" 2>/dev/null || exit 1
@@ -23,7 +39,8 @@ wd=$(cat "$dir/$id.dir") || exit 1
 # The command as shown: AgentRunner made its control characters visible, which printed raw would
 # drive the terminal.
 shown=$(cat "$dir/$id.show") || exit 1
-rm -f "$dir/$id.run" "$dir/$id.dir" "$dir/$id.show"
+# Gone before the command starts: a long run that is force-stopped would otherwise leave them.
+leftovers
 
 mark C
 printf '$ %s\n' "$shown"
