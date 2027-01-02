@@ -20,9 +20,9 @@ package org.appdevforall.codeonthego.editor.ui
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentEvent
@@ -35,7 +35,6 @@ import org.appdevforall.codeonthego.projects.FileManager.onDocumentOpen
 import org.greenrobot.eventbus.EventBus
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CancellationException
-import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * Dispatches events for the editor.
@@ -45,7 +44,8 @@ import java.util.concurrent.LinkedBlockingQueue
 class EditorEventDispatcher(
 	var editor: IDEEditor? = null,
 ) {
-	private val eventQueue = LinkedBlockingQueue<DocumentEvent>()
+	// A blocking queue would hold a shared Dispatchers.IO thread for every open editor (ADFA-7862).
+	private val eventQueue = Channel<DocumentEvent>(Channel.UNLIMITED)
 	private var eventDispatcherJob: Job? = null
 
 	companion object {
@@ -75,16 +75,13 @@ class EditorEventDispatcher(
 			is DocumentCloseEvent -> onDocumentClose(event)
 		}
 
-		check(eventQueue.offer(event)) {
+		check(eventQueue.trySend(event).isSuccess) {
 			"Failed to dispatch event: $event"
 		}
 	}
 
 	private suspend fun dispatchNextEvent() {
-		val event =
-			withContext(Dispatchers.IO) {
-				eventQueue.take()
-			}
+		val event = eventQueue.receive()
 
 		if (editor?.isReleased != false) {
 			return
