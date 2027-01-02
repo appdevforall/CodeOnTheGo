@@ -41,6 +41,8 @@ class AssetsInstallationHelperBundleTest {
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 	private lateinit var filesDir: File
+	private val previousDists: File? = Environment.GRADLE_DISTS
+	private val previousMaven: File? = Environment.LOCAL_MAVEN_DIR
 	private val previousRoot = Environment.ROOT
 
 	@Before
@@ -56,6 +58,8 @@ class AssetsInstallationHelperBundleTest {
 
 		filesDir = tempFolder.newFolder("files")
 		every { ctx.filesDir } returns filesDir
+		Environment.GRADLE_DISTS = tempFolder.newFolder("gradle-dists")
+		Environment.LOCAL_MAVEN_DIR = tempFolder.newFolder("maven")
 		// Where the unfinished-setup marker goes.
 		Environment.ROOT = tempFolder.root
 
@@ -80,6 +84,8 @@ class AssetsInstallationHelperBundleTest {
 	fun tearDown() {
 		Environment.ROOT = previousRoot
 		unmockkAll()
+		Environment.GRADLE_DISTS = previousDists
+		Environment.LOCAL_MAVEN_DIR = previousMaven
 	}
 
 	private val record get() = BundledAddonsRecord.inFilesDir(filesDir)

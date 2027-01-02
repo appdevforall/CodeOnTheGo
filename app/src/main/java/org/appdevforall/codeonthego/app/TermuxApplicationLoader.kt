@@ -10,8 +10,11 @@ import com.termux.shared.termux.shell.TermuxShellManager
 import com.termux.shared.termux.shell.am.TermuxAmSocketServer
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 import com.termux.shared.termux.theme.TermuxThemeUtils
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.assets.GradleJarLinks
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.git.core.GitSystemConfig
 import org.appdevforall.codeonthego.utils.Environment
 import org.eclipse.jgit.errors.ConfigInvalidException
@@ -69,7 +72,23 @@ object TermuxApplicationLoader : ApplicationLoader {
 			if (isTermuxFilesDirectoryAccessible) {
 				TermuxShellEnvironment.writeEnvironmentToFile(app)
 				trustProjectRepositoriesIfPrefixExists()
+				repairGradleJarLinks()
 			}
+		}
+	}
+
+	/**
+	 * Restores a Gradle jar link that was lost after setup, which nothing else would: a setup that ends
+	 * before it makes the links runs again ([SetupMarker]), so this leaves an unfinished one alone. Never
+	 * throws, as the app must still start.
+	 */
+	internal fun repairGradleJarLinks() {
+		if (SetupMarker.exists()) return
+		try {
+			GradleJarLinks.ensure()
+		} catch (e: Exception) {
+			logger.error("Could not link the Gradle jars", e)
+			Sentry.captureException(e)
 		}
 	}
 

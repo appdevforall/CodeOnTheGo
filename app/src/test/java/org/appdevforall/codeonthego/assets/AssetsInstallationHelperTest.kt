@@ -21,6 +21,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
+import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
+import org.adfa.constants.GRADLE_LINKED_JARS_FILE
 import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
@@ -55,6 +58,8 @@ class AssetsInstallationHelperTest {
 	val tempFolder = TemporaryFolder()
 
 	private val previousRoot = Environment.ROOT
+	private val previousDists: File? = Environment.GRADLE_DISTS
+	private val previousMaven: File? = Environment.LOCAL_MAVEN_DIR
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 
@@ -74,6 +79,8 @@ class AssetsInstallationHelperTest {
 		}
 
 		Environment.ROOT = tempFolder.root
+		Environment.GRADLE_DISTS = File(tempFolder.root, "gradle-dists")
+		Environment.LOCAL_MAVEN_DIR = File(tempFolder.root, "localMvnRepository")
 
 		mockkObject(helper)
 		every {
@@ -85,6 +92,8 @@ class AssetsInstallationHelperTest {
 	fun tearDown() {
 		unmockkAll()
 		Environment.ROOT = previousRoot
+		Environment.GRADLE_DISTS = previousDists
+		Environment.LOCAL_MAVEN_DIR = previousMaven
 	}
 
 	@Test
@@ -273,6 +282,56 @@ class AssetsInstallationHelperTest {
 			)
 			assertFalse("Nothing was changed, so the install must not be marked unfinished", SetupMarker.exists())
 		}
+
+	/**
+	 * Runs the real doInstall() on a Gradle that leaves out one jar. The library arrives last, so a link
+	 * step that does not wait for it fails.
+	 */
+	private fun installLinkedGradle(libraryHasJar: Boolean): AssetsInstallationHelper.Result {
+		val root = tempFolder.root
+		mockkObject(IDEBuildConfigProvider.Companion)
+		mockkStatic(Brotli4jLoader::class)
+		mockkObject(SplitAssetsInstaller)
+		mockkObject(PrebuiltLibraries.Companion)
+		val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
+		every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
+		every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
+		every { Brotli4jLoader.ensureAvailability() } just Runs
+		every { PrebuiltLibraries.fromAssets(any()) } returns null
+		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
+		every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
+		every { SplitAssetsInstaller.installedAddons() } returns emptyList()
+		every { ctx.filesDir } returns root
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), GRADLE_DISTRIBUTION_ARCHIVE_NAME, any()) } answers {
+			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME").mkdirs()
+			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/$GRADLE_LINKED_JARS_FILE")
+				.writeText("lib/asm.jar asm.jar ${"0".repeat(64)}")
+		}
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME, any()) } coAnswers {
+			delay(100)
+			File(root, "localMvnRepository").mkdirs()
+			if (libraryHasJar) File(root, "localMvnRepository/asm.jar").writeText("asm")
+		}
+
+		return runBlocking { helper.install(ctx) }
+	}
+
+	@Test
+	fun `install links the Gradle jars once the library is there`() {
+		val result = installLinkedGradle(libraryHasJar = true)
+
+		assertEquals(AssetsInstallationHelper.Result.Success, result)
+		assertFalse(SetupMarker.exists())
+		assertEquals("asm", File(tempFolder.root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/lib/asm.jar").readText())
+	}
+
+	@Test
+	fun `install fails when the library lacks a Gradle jar`() {
+		assertMissingAssetFailure(installLinkedGradle(libraryHasJar = false))
+		assertTrue("The app must open setup again after a restart", SetupMarker.exists())
+	}
 
 	@Test
 	fun `running out of memory building the symbol index does not fail the installation`() =

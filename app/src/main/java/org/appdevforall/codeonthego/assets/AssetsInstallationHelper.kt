@@ -236,6 +236,10 @@ object AssetsInstallationHelper {
 			// wait for all jobs to complete
 			(installerJobs + prebuiltIndexJob).joinAll()
 
+			// Needs both Gradle and localMvnRepository. Not in postInstall, which also runs after a
+			// failure and whose own failures are swallowed.
+			GradleJarLinks.ensure()
+
 			// then cancel progress updater
 			progressUpdater.cancelAndJoin()
 			onProgress(progress.snapshot())
