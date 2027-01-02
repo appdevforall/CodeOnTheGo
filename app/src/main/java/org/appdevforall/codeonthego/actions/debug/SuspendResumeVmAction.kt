@@ -18,10 +18,14 @@ class SuspendResumeVmAction(
 	override val order = 0
 	override var tooltipTag = TooltipTag.DEBUGGER_ACTION_PAUSE_RESUME
 
+	/** What a tap does. It goes into the tap's data: the state can change before [execAction] runs. */
+	enum class Effect { SUSPEND, RESUME }
+
 	override fun prepare(data: ActionData) {
 		super.prepare(data)
 		val context = data.requireContext()
 		val isSuspended = debugClient?.isVmSuspended() == true
+		data.put(Effect::class.java, if (isSuspended) Effect.RESUME else Effect.SUSPEND)
 		if (isSuspended) {
 			label = context.getString(R.string.debugger_resume)
 			icon = ContextCompat.getDrawable(context, R.drawable.ic_run)
@@ -33,10 +37,11 @@ class SuspendResumeVmAction(
 
 	override suspend fun execAction(data: ActionData) {
 		val client = debugClient ?: return
-		if (client.isVmSuspended()) {
-			client.resumeVm()
-		} else {
-			client.suspendVm()
+		// Both do nothing when the app is in that state already.
+		when (data.get(Effect::class.java)) {
+			Effect.RESUME -> client.resumeVm()
+			Effect.SUSPEND -> client.suspendVm()
+			null -> Unit
 		}
 	}
 }
