@@ -24,6 +24,10 @@ internal abstract class EventRequestSpec(
 	val isResolved: Boolean
 		get() = resolved != null
 
+	/** Whether an attempt to set it failed. */
+	@Volatile
+	var hasFailed = false
+
 	/**
 	 * Resolve the [EventRequest] for this spec.
 	 */

@@ -80,7 +80,8 @@ internal class BreakpointSpec : EventRequestSpec {
 		return when (def) {
 			is PositionalBreakpoint -> {
 				(this.data as? BreakpointData.Global)?.let { global ->
-					global.lineNumber == def.line
+					// The IDE counts lines from 0, JDI from 1.
+					global.lineNumber == def.line + 1
 				} ?: false
 			}
 
@@ -95,6 +96,10 @@ internal class BreakpointSpec : EventRequestSpec {
 			}
 		}
 	}
+
+	/** Whether it is set, or will be when its class loads. A class that is loaded already is found only by name. */
+	val isSettled: Boolean
+		get() = isResolved || (!hasFailed && !(refSpec as? SourceReferenceTypeSpec)?.qualifiedNames.isNullOrEmpty())
 
 	override fun resolveEventRequest(
 		vm: VirtualMachine,

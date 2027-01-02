@@ -52,6 +52,9 @@ class IDEDebugClientImpl(
 	@OptIn(DelicateCoroutinesApi::class)
 	private val clientContext = newFixedThreadPoolContext(4, "IDEDebugClient")
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
+
+	/** For the lists of breakpoints, so that they reach the app in the order of the changes. */
+	private val breakpointsContext = clientContext.limitedParallelism(1)
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
@@ -238,17 +241,24 @@ class IDEDebugClientImpl(
 					return@also
 				}
 
-				clientScope.launch {
+				clientScope.launch(breakpointsContext) {
 					clientOrNull?.also { client ->
-						val response =
-							client.adapter.setBreakpoints(
-								BreakpointRequest(
-									remoteClient = client,
-									breakpoints = breakpoints,
-								),
-							)
+						try {
+							val response =
+								client.adapter.setBreakpoints(
+									BreakpointRequest(
+										remoteClient = client,
+										breakpoints = breakpoints,
+									),
+								)
 
-						logger.debug("breakpoint result: {}", response.results)
+							logger.debug("breakpoint result: {}", response.results)
+						} catch (e: CancellationException) {
+							throw e
+						} catch (e: Exception) {
+							// The app can end at any moment.
+							logger.error("Failed to update the breakpoints", e)
+						}
 					} ?: logger.info("client ${client.name} disconnected while updating breakpoints")
 				}
 			} ?: logger.info("deferring breakpoint update, no clients connected")

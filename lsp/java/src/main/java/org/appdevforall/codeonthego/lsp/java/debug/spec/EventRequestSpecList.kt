@@ -4,6 +4,7 @@ import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.event.ClassPrepareEvent
 import com.sun.jdi.request.BreakpointRequest
+import org.appdevforall.codeonthego.lsp.debug.model.BreakpointDefinition
 import org.appdevforall.codeonthego.lsp.debug.model.Source
 import org.slf4j.LoggerFactory
 import java.util.Collections
@@ -44,6 +45,7 @@ internal class EventRequestSpecList(
 				} catch (err: Exception) {
 					// TODO: Add something get specific error messages for these exceptions
 					logger.error("Unable to set deferred: {}", spec, err)
+					spec.hasFailed = true
 					failure = true
 				}
 			}
@@ -79,6 +81,7 @@ internal class EventRequestSpecList(
 			true
 		} catch (err: Exception) {
 			logger.warn("Unable to set: {}", spec, err)
+			spec.hasFailed = true
 			if (rethrow) throw err
 			false
 		}
@@ -101,6 +104,32 @@ internal class EventRequestSpecList(
 				return false
 			}
 		}
+	}
+
+	/**
+	 * Delete all breakpoints, except those in [wanted] that are [settled][BreakpointSpec.isSettled].
+	 *
+	 * Setting one again finds only classes that are known by name. A breakpoint in a callback or a
+	 * lambda would be lost if its class is loaded by then, because no prepare event comes for it any more.
+	 *
+	 * @return The breakpoints that stay, set in the app or waiting for their class.
+	 */
+	fun retainBreakpoints(wanted: List<BreakpointDefinition>): Map<BreakpointDefinition, BreakpointSpec> {
+		val kept = mutableMapOf<BreakpointDefinition, BreakpointSpec>()
+		for (spec in eventRequestSpecs().filterIsInstance<BreakpointSpec>()) {
+			val definition = wanted.firstOrNull(spec::isSameAsDef)
+			if (definition != null && spec.isSettled) {
+				kept[definition] = spec
+				continue
+			}
+
+			try {
+				delete(spec)
+			} catch (e: Exception) {
+				logger.error("failed to remove breakpoint {}", spec, e)
+			}
+		}
+		return kept
 	}
 
 	/**

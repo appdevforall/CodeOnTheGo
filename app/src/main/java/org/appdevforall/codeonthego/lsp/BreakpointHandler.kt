@@ -56,9 +56,12 @@ private data class BpState(
 	}
 }
 
-class BreakpointHandler {
-	@OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
-	private val scope = CoroutineScope(newSingleThreadContext("BreakpointHandler"))
+@OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
+private fun newHandlerScope() = CoroutineScope(newSingleThreadContext("BreakpointHandler"))
+
+class BreakpointHandler(
+	private val scope: CoroutineScope = newHandlerScope(),
+) {
 	private val events = Channel<BreakpointEvent>(capacity = Channel.UNLIMITED)
 	private val _highlightedLocation = MutableStateFlow<Pair<String, Int>?>(null)
 	private var onSetBreakpoints: ((List<BreakpointDefinition>) -> Unit)? = null
@@ -163,7 +166,7 @@ class BreakpointHandler {
 			val loadedBreakpoints = BreakpointRepository.getStoredBreakpoints(projectDir)
 
 			refreshBreakpoints(loadedBreakpoints)
-			notifyBreakpointsUpdated(loadedBreakpoints)
+			notifyBreakpointsUpdated()
 
 			for (event in events) {
 				process(event)
@@ -268,6 +271,10 @@ class BreakpointHandler {
 
 		val newPos = HashBasedTable.create(current.positional)
 		val breakpoints = newPos.row(path)
+		if (breakpoints.isEmpty()) {
+			logger.debug("no breakpoints in {}", path)
+			return
+		}
 
 		if (ev.changeType == ChangeType.NEW_TEXT) {
 			logger.debug("new content set to file {}. removing all breakpoints", path)
@@ -276,12 +283,12 @@ class BreakpointHandler {
 			// remove all breakpoints in this file
 			val localBreakpoints = ArrayList(breakpoints.values)
 			localBreakpoints.forEach { notifyRemoved(path, it.line) }
-
-			notifyBreakpointsUpdated(localBreakpoints)
 			breakpoints.clear()
 
 			stateRef.set(current.copy(positional = ImmutableTable.copyOf(newPos)))
 			events.trySend(BreakpointEvent.Save)
+
+			notifyBreakpointsUpdated()
 			return
 		}
 
@@ -325,7 +332,7 @@ class BreakpointHandler {
 		stateRef.set(current.copy(positional = ImmutableTable.copyOf(newPos)))
 		events.trySend(BreakpointEvent.Save)
 
-		notifyBreakpointsUpdated(newBreakpoints = updated.values.toList())
+		notifyBreakpointsUpdated()
 	}
 
 	private fun onToggle(event: BreakpointEvent.Toggle) {
@@ -354,11 +361,10 @@ class BreakpointHandler {
 
 		notifyToggled(path, line)
 
-		val fileBreakpoints = newPos.row(path).values
-		notifyBreakpointsUpdated(ArrayList(fileBreakpoints))
-
 		stateRef.set(current.copy(positional = ImmutableTable.copyOf(newPos)))
 		events.trySend(BreakpointEvent.Save)
+
+		notifyBreakpointsUpdated()
 	}
 
 	private fun onSave() {
@@ -380,8 +386,9 @@ class BreakpointHandler {
 			}
 	}
 
-	private fun notifyBreakpointsUpdated(newBreakpoints: List<BreakpointDefinition>) {
-		onSetBreakpoints?.invoke(newBreakpoints)
+	/** The debugger replaces all its breakpoints with this list, so it must hold those of every file. */
+	private fun notifyBreakpointsUpdated() {
+		onSetBreakpoints?.invoke(allBreakpoints)
 	}
 
 	private fun notifyAdded(
