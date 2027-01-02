@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.gradle
 import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.component.analytics.AnalyticsEnabledApplicationVariant
+import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.ApplicationVariant
 import com.android.build.api.variant.ScopedArtifacts
@@ -14,7 +15,6 @@ import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildGenerateSourcesT
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildPayloadDexTask
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildPayloadTransformTask
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildProxyAppReportTask
-import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_BASELINE_GENERATION
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_RUNTIME_AAR
 import org.gradle.api.GradleException
@@ -22,7 +22,6 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
-import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.logging.Logging
 import java.io.File
@@ -152,7 +151,10 @@ class QuickBuildPlugin : Plugin<Project> {
 		// composeOptions) and the Kotlin 2.x Compose compiler Gradle plugin.
 		var composeEnabled = false
 		components.finalizeDsl { extension ->
-			composeEnabled = extension.buildFeatures.compose == true ||
+			// Through CommonExtension: AGP 9 redeclares ApplicationExtension.getBuildFeatures()
+			// with a narrower return type, which AGP 8 lacks (NoSuchMethodError at configure).
+			val buildFeatures = (extension as CommonExtension).buildFeatures
+			composeEnabled = buildFeatures.compose == true ||
 				target.pluginManager.hasPlugin("org.jetbrains.kotlin.plugin.compose")
 		}
 
@@ -206,8 +208,13 @@ class QuickBuildPlugin : Plugin<Project> {
 				task.proxySources.set(buildDirectory.dir("$variantDir/proxy-sources"))
 				task.manifestInfoFile.set(buildDirectory.file("$variantDir/manifest-info.json"))
 				// Dependency artifacts only - see the task's dependencyClasspath KDoc for why
-				// variant.compileClasspath would be a circular task dependency here.
-				task.dependencyClasspath.from(dependencyClassesJars(variant, project))
+				// variant.compileClasspath would be a circular task dependency here. Both
+				// configurations: compileOnly classes are compile-only, and a library can
+				// declare a component whose class it pulls in runtime-only.
+				task.dependencyClasspath.from(
+					classesJars(variant.compileConfiguration, project),
+					classesJars(variant.runtimeConfiguration, project),
+				)
 			}
 		variant.artifacts
 			.use(generate)
@@ -248,10 +255,8 @@ class QuickBuildPlugin : Plugin<Project> {
 				task.proxySources.set(generate.flatMap { it.proxySources })
 				task.manifestInfoFile.set(generate.flatMap { it.manifestInfoFile })
 				task.compileClasspath.from(variant.compileClasspath)
-				// A proxied component's class can arrive on the RUNTIME-only classpath
-				// (CoGo's injected LogSender AAR carries the LogSenderInstaller provider):
-				// javac needs the superclass, so the injected AAR joins the proxy classpath.
-				task.runtimeAar.addRuntimeAars(project, runtimeAar)
+				task.runtimeClasspath.from(classesJars(variant.runtimeConfiguration, project))
+				task.runtimeAar.from(runtimeAar)
 				task.bootClasspath.from(bootClasspath)
 				task.minApiLevel.set(payloadMinApi)
 				task.proxyClasses.set(buildDirectory.dir("$variantDir/proxy-classes"))
@@ -353,37 +358,19 @@ class QuickBuildPlugin : Plugin<Project> {
 			.sorted()
 
 	/**
-	 * Wires the quick-build runtime AAR, plus CoGo's injected LogSender AAR when configured - the
-	 * runtime-only classpath a component's class can resolve from even though it never appears on
-	 * the variant compile classpath (the LogSender service is the one shipping case).
-	 */
-	private fun ConfigurableFileCollection.addRuntimeAars(
-		project: Project,
-		runtimeAar: File,
-	) {
-		from(runtimeAar)
-		project.findProperty(PROPERTY_LOG_SENDER_AAR)?.let { aarPath ->
-			val logsenderAar = File(aarPath.toString())
-			if (logsenderAar.isFile) {
-				from(logsenderAar)
-			}
-		}
-	}
-
-	/**
-	 * Every dependency's classes as jars: a lenient `ArtifactView` over the variant's COMPILE
-	 * configuration filtered to [CLASSES_JAR_ARTIFACT_TYPE].
+	 * Every dependency's classes as jars: a lenient `ArtifactView` over [configuration] (the
+	 * variant's compile or runtime configuration) filtered to [CLASSES_JAR_ARTIFACT_TYPE].
 	 *
-	 * The configuration, not `variant.compileClasspath`: that FileCollection also carries the
+	 * A configuration, not `variant.compileClasspath`: that FileCollection also carries the
 	 * project's own compile outputs, and wiring those into the task that PRODUCES the merged
 	 * manifest is a circular task dependency. Lenient because a skipped dependency at worst leaves a
 	 * component proxied that should not be, which `checkProxiability` still catches.
 	 */
-	private fun dependencyClassesJars(
-		variant: ApplicationVariant,
+	private fun classesJars(
+		configuration: Configuration,
 		project: Project,
 	): FileCollection =
-		variant.compileConfiguration.incoming
+		configuration.incoming
 			.artifactView { view ->
 				view.attributes {
 					it.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, CLASSES_JAR_ARTIFACT_TYPE)
