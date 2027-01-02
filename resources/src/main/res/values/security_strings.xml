@@ -37,7 +37,7 @@
 		app, and Code on the Go itself stays). Each line (after \n) shows as a bullet. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
 	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. You must uninstall them.
-		\nCode on the Go stays on the phone, disguised as the puzzle game.</string>
+		\n%1$s stays on the phone, disguised as the puzzle game.</string>
 	<!-- Below the switch, always shown: the projects folder is in shared storage under the IDE's name, out of the disguise's
 		reach. -->
 	<string name="idepref_security_projectsFolder_title">Your projects folder</string>
@@ -51,8 +51,8 @@
 		windows over another app, at once deletes all your projects and everything else the app keeps, including the
 		terminal\'s files, SSH keys, and Git logins and settings. There is no confirmation and no undo. The app then
 		stays a puzzle game. To use the IDE again,
-		uninstall Code on the Go, then install Code on the Go again. The phone\'s app settings still show the name
-		Code on the Go, so a competent investigator can find the app.</string>
+		uninstall %1$s, then install %1$s again. The phone\'s app settings still show the name
+		%1$s, so a competent investigator can find the app.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
 
 	<!-- Of the user's projects, Instant Wipe deletes only those in the projects folder (%1$s is its name) and in the app's
@@ -135,9 +135,9 @@
 	<!-- ADFA-7375: launcher shortcuts pinned to the home screen cannot be removed by the app. -->
 	<string name="idepref_security_pinnedShortcuts_title">Shortcuts on your home screen</string>
 	<plurals name="idepref_security_pinnedShortcuts_summary">
-		<item quantity="one">At least %d Code on the Go shortcut is pinned to your home screen. Instant Hide and Instant
+		<item quantity="one">At least %1$d %2$s shortcut is pinned to your home screen. Instant Hide and Instant
 			Wipe grey it out but cannot remove it, so remove it yourself.</item>
-		<item quantity="other">At least %d Code on the Go shortcuts are pinned to your home screen. Instant Hide and
+		<item quantity="other">At least %1$d %2$s shortcuts are pinned to your home screen. Instant Hide and
 			Instant Wipe grey them out but cannot remove them, so remove them yourself.</item>
 	</plurals>
 </resources>

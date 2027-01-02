@@ -163,6 +163,7 @@ object TerminalInstaller {
 							TermuxConstants.TERMUX_PREFIX_DIR_PATH,
 							false,
 						),
+						context.getString(R.string.app_name),
 					)
 
 				logger.error("isFilesDirAccessible: $isFilesDirAccessible")
@@ -188,6 +189,7 @@ object TerminalInstaller {
 								TermuxConstants.TERMUX_PREFIX_DIR_PATH,
 								false,
 							),
+							context.getString(R.string.app_name),
 						)
 				}
 
@@ -220,7 +222,7 @@ object TerminalInstaller {
 				return@withContext InstallResult.NotInstalled
 			}
 
-			logger.info("Installing {} bootstrap packages.", TermuxConstants.TERMUX_APP_NAME)
+			logger.info("Installing {} bootstrap packages.", context.getString(R.string.app_name))
 
 			var error = FileUtils.createDirectoryFile(TermuxConstants.TERMUX_HOME_DIR_PATH)
 			if (error != null) {

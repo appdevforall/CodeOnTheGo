@@ -120,20 +120,23 @@ public class TermuxUtils {
             Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
             // If failed to get Termux app package context
             if (termuxPackageContext == null)
-                errmsg = currentPackageContext.getString(R.string.error_termux_app_package_context_not_accessible);
+                errmsg = currentPackageContext.getString(R.string.error_termux_app_package_context_not_accessible,
+                    currentPackageContext.getString(R.string.app_name));
 
             if (errmsg == null) {
                 // If TermuxConstants.TERMUX_PREFIX_DIR_PATH is not a directory or does not have required permissions
                 Error error = TermuxFileUtils.isTermuxPrefixDirectoryAccessible(false, false);
                 if (error != null)
                     errmsg = currentPackageContext.getString(R.string.error_termux_prefix_dir_path_not_accessible,
-                        PackageUtils.getAppNameForPackage(currentPackageContext));
+                        PackageUtils.getAppNameForPackage(currentPackageContext),
+                        currentPackageContext.getString(R.string.app_name));
             }
         }
 
         if (errmsg != null)
             return errmsg + " " + currentPackageContext.getString(R.string.msg_termux_app_required_by_app,
-                PackageUtils.getAppNameForPackage(currentPackageContext));
+                PackageUtils.getAppNameForPackage(currentPackageContext),
+                currentPackageContext.getString(R.string.app_name));
         else
             return null;
     }

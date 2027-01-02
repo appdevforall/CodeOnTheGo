@@ -318,7 +318,7 @@ class InstantWipe(
 				R.string.idepref_security_screenReader_summary
 					.takeIf { GestureDetectorHelper.isTouchExplorationOn(context) }
 					?.let(context::getString),
-				context.getString(R.string.instant_wipe_arm_message),
+				context.getString(R.string.instant_wipe_arm_message, context.getString(R.string.app_name)),
 				pinnedShortcutsWarning(context),
 			).joinToString("\n\n")
 		MaterialAlertDialogBuilder(context)
@@ -371,5 +371,10 @@ internal fun pinnedShortcutsWarning(context: Context): String? {
 		runCatching { context.getSystemService(ShortcutManager::class.java)?.pinnedShortcuts?.size ?: 0 }
 			.getOrDefault(0)
 	if (count == 0) return null
-	return context.resources.getQuantityString(R.plurals.idepref_security_pinnedShortcuts_summary, count, count)
+	return context.resources.getQuantityString(
+		R.plurals.idepref_security_pinnedShortcuts_summary,
+		count,
+		count,
+		context.getString(R.string.app_name),
+	)
 }

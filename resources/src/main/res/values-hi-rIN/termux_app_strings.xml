@@ -1,112 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  ~  This file is part of AndroidIDE.
-  ~
-  ~  AndroidIDE is free software: you can redistribute it and/or modify
-  ~  it under the terms of the GNU General Public License as published by
-  ~  the Free Software Foundation, either version 3 of the License, or
-  ~  (at your option) any later version.
-  ~
-  ~  AndroidIDE is distributed in the hope that it will be useful,
-  ~  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  ~  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  ~  GNU General Public License for more details.
-  ~
-  ~  You should have received a copy of the GNU General Public License
-  ~   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
-  -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
-  <!-- Termux Bootstrap Packages Installation -->
-  <string name="bootstrap_installer_body">बूटस्ट्रैप पैकेज इनस्टॉल हो रहे हैं…</string>
-  <string name="bootstrap_error_title">बूटस्ट्रैप इनस्टॉल करने में असमर्थ</string>
-  <string name="bootstrap_error_body">Code on the Go बूटस्ट्रैप पैकेज स्थापित करने में असमर्थ हुआ.</string>
-  <string name="bootstrap_error_abort">निरस्त करें</string>
-  <string name="bootstrap_error_try_again">पुनः प्रयास करें</string>
-  <string name="bootstrap_error_not_primary_user_message">Code on the Go केवल प्राथमिक उपयोगकर्ता के रूप में चलाया जा सकता है। \nबूटस्ट्रैप बायनेरिज़ Code on the Go के लिए कम्पाइल की गयीं है; इनमे $PREFIX पथ हार्डकोड किया गया है और इसी कारण निम्नलिखित पथ के अलावा किसी भी पथ के अंतर्गत इंस्टॉल नहीं किया जा सकता:\n%1$s.</string>
-  <string name="bootstrap_error_installed_on_portable_sd">Code on the Go आपके डिवाइस पर पोर्टेबल/एक्सटर्नल/रिमूवेबल एसडी कार्ड पर इंस्टॉल नहीं किया जा सकता। \nबूटस्ट्रैप बायनेरिज़ Code on the Go के लिए कम्पाइल की गयीं है; इनमे $PREFIX पथ हार्डकोड किया गया है और इसी कारण निम्नलिखित पथ के अलावा किसी भी पथ के अंतर्गत इंस्टॉल नहीं किया जा सकता:\n%1$s.</string>
-  <!-- Terminal Sidebar and Shortcuts -->
-  <string name="action_new_session">नया सेशन</string>
-  <string name="action_new_session_failsafe">असफलता से सुरक्षित</string>
-  <string name="title_max_terminals_reached">अधिकतम टर्मिनल सीमा पूरी हो चुकी है</string>
-  <string name="msg_max_terminals_reached">नया बनाने से पहले मौजूदा को बंद कर दें।</string>
-  <string name="title_rename_session">सेशन का नाम सेट करें</string>
-  <string name="action_rename_session_confirm">सेट करें</string>
-  <string name="title_create_named_session">नया नामित सेशन</string>
-  <string name="action_create_named_session_confirm">बनाएँ</string>
-  <string name="action_toggle_soft_keyboard">कीबोर्ड</string>
-  <string name="msg_enabling_terminal_toolbar">टर्मिनल टूलबार सक्षम हो रहा है</string>
-  <string name="msg_disabling_terminal_toolbar">टर्मिनल टूलबार अक्षम हो रहा है</string>
-  <!-- Terminal Popup -->
-  <string name="action_select_url">URL सेलेक्ट करें</string>
-  <string name="title_select_url_dialog">कॉपी करने के लिए यूआरएल पर क्लिक करें या खोलने के लिए देर तक दबाएं</string>
-  <string name="title_select_url_none_found">टर्मिनल में कोई यूआरएल नहीं मिला.</string>
-  <string name="msg_select_url_copied_to_clipboard">यूआरएल क्लिपबोर्ड पर कॉपी किया गया</string>
-  <string name="action_share_transcript">प्रतिलेख साझा करें</string>
-  <string name="title_share_transcript">टर्मिनल प्रतिलेख</string>
-  <string name="title_share_transcript_with">प्रतिलेख यहां भेजें:</string>
-  <string name="action_share_selected_text">चयनित पाठ साझा करें</string>
-  <string name="title_share_selected_text">टर्मिनल पाठ</string>
-  <string name="title_share_selected_text_with">चयनित पाठ यहां भेजें:</string>
-  <string name="action_autofill_password">पासवार्ड्स ऑटोफिल करें</string>
-  <string name="action_reset_terminal">रीसेट करें</string>
-  <string name="msg_terminal_reset">टर्मिनल रीसेट करें</string>
-  <string name="action_kill_process">प्रोसेस (%d) को खत्म करें</string>
-  <string name="title_confirm_kill_process">क्या आप सचमुच इस सेशन को समाप्त करना चाहते हैं?</string>
-  <string name="action_toggle_keep_screen_on">स्क्रीन ऑन रखें</string>
-  <string name="action_open_help">मदद</string>
-  <string name="action_open_settings">सेटिंग्स</string>
-  <string name="action_report_issue">समस्या सूचित करें</string>
-  <string name="msg_generating_report">रिपोर्ट बना रहा है...</string>
-  <string name="msg_add_termux_debug_info">रिपोर्ट में Termux डिबग जानकारी जोड़ें?</string>
-  <!-- Termux Notifications -->
-  <string name="notification_action_wake_lock">वेक लॉक अर्जित करें</string>
-  <string name="notification_action_wake_unlock">वेक लॉक मुक्त करें</string>
-  <!-- TermuxService -->
-  <string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">Code on the Go Android &gt;=10 पर बैकग्राउंड से टर्मिनल सेशन शुरू करने के लिए \"अन्य ऐप्स पर प्रदर्शन\" अनुमति की आवश्यकता है। कृपया सेटिंग्स -&gt; ऐप्स -&gt; Code on the Go -&gt; एडवांस्ड में जाकर अनुमति दें।</string>
-  <!-- Termux File Receiver -->
-  <string name="title_file_received">फ़ाइल को ~/downloads/ में सहेजें</string>
-  <string name="action_file_received_edit">संपादित करें</string>
-  <string name="action_file_received_open_directory">डायरेक्टरी ओपन करें</string>
-  <!-- Miscellaneous -->
-  <string name="error_termux_service_start_failed_general">TermuxService प्रारंभ करने में विफल. अपवाद संदेश के लिए लॉगकैट की जाँच करें।</string>
-  <string name="error_termux_service_start_failed_bg">एंड्रॉइड बैकग्राउंड प्रतिबंधों के कारण ऐप बैकग्राउंड में होने पर टर्मक्ससर्विस प्रारंभ करने में विफल रहा।</string>
-  <!-- Termux App Preferences -->
-  <string name="termux_preferences_summary">Termux टर्मिनल के लिए प्राथमिकताएँ।</string>
-  <!-- Debugging Preferences -->
-  <string name="termux_debugging_preferences_title">डिबगिंग</string>
-  <string name="termux_debugging_preferences_summary">डिबगिंग के लिए प्राथमिकताएँ</string>
-  <!-- Logging Category -->
-  <string name="termux_logging_header">लॉगिंग</string>
-  <!-- Log Level -->
-  <string name="termux_log_level_title">लॉग स्तर</string>
-  <!-- Terminal View Key Logging -->
-  <string name="termux_terminal_view_key_logging_enabled_title">टर्मिनल दृश्य कुंजी लॉग करें</string>
-  <string name="termux_terminal_view_key_logging_enabled_off">लॉग में टर्मिनल दृश्य कुंजियों के लिए एंट्रीज नहीं होंगी। (डिफ़ॉल्ट)</string>
-  <string name="termux_terminal_view_key_logging_enabled_on">लॉगकैट लॉग में टर्मिनल व्यू कुंजियों के लिए एंट्रीज होंगी। ये बहुत वाचाल हैं और इन्हें सामान्य परिस्थितियों में अक्षम कर दिया जाना चाहिए अन्यथा प्रदर्शन संबंधी समस्याएं पैदा होंगी।</string>
-  <!-- Crash Report Notifications -->
-  <string name="termux_crash_report_notifications_enabled_title">क्रैश रिपोर्ट सूचनाएं</string>
-  <string name="termux_crash_report_notifications_enabled_off">क्रैश रिपोर्ट के लिए सूचनाएं अक्षम करें.</string>
-  <string name="termux_crash_report_notifications_enabled_on">क्रैश रिपोर्ट के लिए सूचनाएं दिखाएं. (डिफ़ॉल्ट)</string>
-  <!-- Terminal IO Preferences -->
-  <string name="termux_terminal_io_preferences_title">टर्मिनल I/O</string>
-  <string name="termux_terminal_io_preferences_summary">टर्मिनल I/O के लिए प्राथमिकताएँ</string>
-  <!-- Keyboard Category -->
-  <string name="termux_keyboard_header">कीबोर्ड</string>
-  <!-- Soft Keyboard -->
-  <string name="termux_soft_keyboard_enabled_title">सॉफ्ट कीबोर्ड सक्षम</string>
-  <string name="termux_soft_keyboard_enabled_off">सॉफ्ट कीबोर्ड अक्षम कर दिया जाएगा.</string>
-  <string name="termux_soft_keyboard_enabled_on">सॉफ्ट कीबोर्ड सक्षम किया जाएगा. (डिफ़ॉल्ट)</string>
-  <!-- Soft Keyboard Only If No Hardware-->
-  <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">यदि कोई हार्डवेयर नहीं है तो केवल सॉफ्ट कीबोर्ड</string>
-  <string name="termux_soft_keyboard_enabled_only_if_no_hardware_off">हार्डवेयर कीबोर्ड कनेक्ट होने पर भी सॉफ्ट कीबोर्ड सक्षम किया जाएगा। (डिफ़ॉल्ट)</string>
-  <string name="termux_soft_keyboard_enabled_only_if_no_hardware_on">सॉफ्ट कीबोर्ड केवल तभी सक्षम किया जाएगा जब कोई हार्डवेयर कीबोर्ड कनेक्ट न हो।</string>
-  <!-- Terminal View Preferences -->
-  <string name="termux_terminal_view_preferences_title">टर्मिनल व्यू</string>
-  <string name="termux_terminal_view_preferences_summary">टर्मिनल व्यू के लिए प्राथमिकताएँ</string>
-  <!-- View Category -->
-  <string name="termux_terminal_view_view_header">व्यू</string>
-  <!-- Terminal View Margin Adjustment -->
-  <string name="termux_terminal_view_terminal_margin_adjustment_title">टर्मिनल मार्जिन समायोजन</string>
-  <string name="termux_terminal_view_terminal_margin_adjustment_off">टर्मिनल मार्जिन समायोजन अक्षम कर दिया जाएगा.</string>
-  <string name="termux_terminal_view_terminal_margin_adjustment_on">टर्मिनल मार्जिन समायोजन सक्षम किया जाएगा. इसे उस समस्या को ठीक करने का प्रयास करने के लिए सक्षम किया जाना चाहिए जहां सॉफ्ट कीबोर्ड अतिरिक्त कुंजियों/टर्मिनल दृश्य के हिस्से को कवर करता है। यदि यह आपके डिवाइस पर स्क्रीन फ़्लिकरिंग का कारण बनता है, तो इसे अक्षम करें। (डिफ़ॉल्ट)</string>
+<!-- ~ This file is part of AndroidIDE. ~ ~ AndroidIDE is free software: you can redistribute it and/or modify ~ it under
+	the terms of the GNU General Public License as published by ~ the Free Software Foundation, either version 3 of the License,
+	or ~ (at your option) any later version. ~ ~ AndroidIDE is distributed in the hope that it will be useful, ~ but WITHOUT
+	ANY WARRANTY; without even the implied warranty of ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the ~ GNU General
+	Public License for more details. ~ ~ You should have received a copy of the GNU General Public License ~ along with AndroidIDE.
+	If not, see <https://www.gnu.org/licenses/>. -->
+<resources
+	xmlns:tools="http://schemas.android.com/tools"
+	tools:ignore="UnusedResources">
+	<!-- Termux Bootstrap Packages Installation -->
+	<string name="bootstrap_installer_body">बूटस्ट्रैप पैकेज इनस्टॉल हो रहे हैं…</string>
+	<string name="bootstrap_error_title">बूटस्ट्रैप इनस्टॉल करने में असमर्थ</string>
+	<string name="bootstrap_error_body">%1$s बूटस्ट्रैप पैकेज स्थापित करने में असमर्थ हुआ.</string>
+	<string name="bootstrap_error_abort">निरस्त करें</string>
+	<string name="bootstrap_error_try_again">पुनः प्रयास करें</string>
+	<string name="bootstrap_error_not_primary_user_message">%2$s केवल प्राथमिक उपयोगकर्ता के रूप में चलाया जा सकता है। \nबूटस्ट्रैप बायनेरिज़ %2$s के लिए
+		कम्पाइल की गयीं है; इनमे $PREFIX पथ हार्डकोड किया गया है और इसी कारण निम्नलिखित पथ के अलावा
+		किसी भी पथ के अंतर्गत इंस्टॉल नहीं किया जा सकता:\n%1$s.</string>
+	<string name="bootstrap_error_installed_on_portable_sd">%2$s आपके डिवाइस पर पोर्टेबल/एक्सटर्नल/रिमूवेबल एसडी कार्ड पर इंस्टॉल नहीं किया जा
+		सकता। \nबूटस्ट्रैप बायनेरिज़ %2$s के लिए कम्पाइल की गयीं है; इनमे $PREFIX पथ हार्डकोड किया गया है और
+		इसी कारण निम्नलिखित पथ के अलावा किसी भी पथ के अंतर्गत इंस्टॉल नहीं किया जा सकता:\n%1$s.</string>
+	<!-- Terminal Sidebar and Shortcuts -->
+	<string name="action_new_session">नया सेशन</string>
+	<string name="action_new_session_failsafe">असफलता से सुरक्षित</string>
+	<string name="title_max_terminals_reached">अधिकतम टर्मिनल सीमा पूरी हो चुकी है</string>
+	<string name="msg_max_terminals_reached">नया बनाने से पहले मौजूदा को बंद कर दें।</string>
+	<string name="title_rename_session">सेशन का नाम सेट करें</string>
+	<string name="action_rename_session_confirm">सेट करें</string>
+	<string name="title_create_named_session">नया नामित सेशन</string>
+	<string name="action_create_named_session_confirm">बनाएँ</string>
+	<string name="action_toggle_soft_keyboard">कीबोर्ड</string>
+	<string name="msg_enabling_terminal_toolbar">टर्मिनल टूलबार सक्षम हो रहा है</string>
+	<string name="msg_disabling_terminal_toolbar">टर्मिनल टूलबार अक्षम हो रहा है</string>
+	<!-- Terminal Popup -->
+	<string name="action_select_url">URL सेलेक्ट करें</string>
+	<string name="title_select_url_dialog">कॉपी करने के लिए यूआरएल पर क्लिक करें या खोलने के लिए देर तक दबाएं</string>
+	<string name="title_select_url_none_found">टर्मिनल में कोई यूआरएल नहीं मिला.</string>
+	<string name="msg_select_url_copied_to_clipboard">यूआरएल क्लिपबोर्ड पर कॉपी किया गया</string>
+	<string name="action_share_transcript">प्रतिलेख साझा करें</string>
+	<string name="title_share_transcript">टर्मिनल प्रतिलेख</string>
+	<string name="title_share_transcript_with">प्रतिलेख यहां भेजें:</string>
+	<string name="action_share_selected_text">चयनित पाठ साझा करें</string>
+	<string name="title_share_selected_text">टर्मिनल पाठ</string>
+	<string name="title_share_selected_text_with">चयनित पाठ यहां भेजें:</string>
+	<string name="action_autofill_password">पासवार्ड्स ऑटोफिल करें</string>
+	<string name="action_reset_terminal">रीसेट करें</string>
+	<string name="msg_terminal_reset">टर्मिनल रीसेट करें</string>
+	<string name="action_kill_process">प्रोसेस (%d) को खत्म करें</string>
+	<string name="title_confirm_kill_process">क्या आप सचमुच इस सेशन को समाप्त करना चाहते हैं?</string>
+	<string name="action_toggle_keep_screen_on">स्क्रीन ऑन रखें</string>
+	<string name="action_open_help">मदद</string>
+	<string name="action_open_settings">सेटिंग्स</string>
+	<string name="action_report_issue">समस्या सूचित करें</string>
+	<string name="msg_generating_report">रिपोर्ट बना रहा है...</string>
+	<string name="msg_add_termux_debug_info">रिपोर्ट में Termux डिबग जानकारी जोड़ें?</string>
+	<!-- Termux Notifications -->
+	<string name="notification_action_wake_lock">वेक लॉक अर्जित करें</string>
+	<string name="notification_action_wake_unlock">वेक लॉक मुक्त करें</string>
+	<!-- TermuxService -->
+	<string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">%1$s Android &gt;=10 पर बैकग्राउंड से टर्मिनल सेशन शुरू करने के लिए \"अन्य ऐप्स पर
+		प्रदर्शन\" अनुमति की आवश्यकता है। कृपया सेटिंग्स -&gt; ऐप्स -&gt; %1$s -&gt; एडवांस्ड में जाकर अनुमति
+		दें।</string>
+	<!-- Termux File Receiver -->
+	<string name="title_file_received">फ़ाइल को ~/downloads/ में सहेजें</string>
+	<string name="action_file_received_edit">संपादित करें</string>
+	<string name="action_file_received_open_directory">डायरेक्टरी ओपन करें</string>
+	<!-- Miscellaneous -->
+	<string name="error_termux_service_start_failed_general">TermuxService प्रारंभ करने में विफल. अपवाद संदेश के लिए लॉगकैट की जाँच करें।</string>
+	<string name="error_termux_service_start_failed_bg">एंड्रॉइड बैकग्राउंड प्रतिबंधों के कारण ऐप बैकग्राउंड में होने पर टर्मक्ससर्विस प्रारंभ करने में
+		विफल रहा।</string>
+	<!-- Termux App Preferences -->
+	<string name="termux_preferences_summary">Termux टर्मिनल के लिए प्राथमिकताएँ।</string>
+	<!-- Debugging Preferences -->
+	<string name="termux_debugging_preferences_title">डिबगिंग</string>
+	<string name="termux_debugging_preferences_summary">डिबगिंग के लिए प्राथमिकताएँ</string>
+	<!-- Logging Category -->
+	<string name="termux_logging_header">लॉगिंग</string>
+	<!-- Log Level -->
+	<string name="termux_log_level_title">लॉग स्तर</string>
+	<!-- Terminal View Key Logging -->
+	<string name="termux_terminal_view_key_logging_enabled_title">टर्मिनल दृश्य कुंजी लॉग करें</string>
+	<string name="termux_terminal_view_key_logging_enabled_off">लॉग में टर्मिनल दृश्य कुंजियों के लिए एंट्रीज नहीं होंगी। (डिफ़ॉल्ट)</string>
+	<string name="termux_terminal_view_key_logging_enabled_on">लॉगकैट लॉग में टर्मिनल व्यू कुंजियों के लिए एंट्रीज होंगी। ये बहुत वाचाल हैं और इन्हें सामान्य
+		परिस्थितियों में अक्षम कर दिया जाना चाहिए अन्यथा प्रदर्शन संबंधी समस्याएं पैदा होंगी।</string>
+	<!-- Crash Report Notifications -->
+	<string name="termux_crash_report_notifications_enabled_title">क्रैश रिपोर्ट सूचनाएं</string>
+	<string name="termux_crash_report_notifications_enabled_off">क्रैश रिपोर्ट के लिए सूचनाएं अक्षम करें.</string>
+	<string name="termux_crash_report_notifications_enabled_on">क्रैश रिपोर्ट के लिए सूचनाएं दिखाएं. (डिफ़ॉल्ट)</string>
+	<!-- Terminal IO Preferences -->
+	<string name="termux_terminal_io_preferences_title">टर्मिनल I/O</string>
+	<string name="termux_terminal_io_preferences_summary">टर्मिनल I/O के लिए प्राथमिकताएँ</string>
+	<!-- Keyboard Category -->
+	<string name="termux_keyboard_header">कीबोर्ड</string>
+	<!-- Soft Keyboard -->
+	<string name="termux_soft_keyboard_enabled_title">सॉफ्ट कीबोर्ड सक्षम</string>
+	<string name="termux_soft_keyboard_enabled_off">सॉफ्ट कीबोर्ड अक्षम कर दिया जाएगा.</string>
+	<string name="termux_soft_keyboard_enabled_on">सॉफ्ट कीबोर्ड सक्षम किया जाएगा. (डिफ़ॉल्ट)</string>
+	<!-- Soft Keyboard Only If No Hardware -->
+	<string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">यदि कोई हार्डवेयर नहीं है तो केवल सॉफ्ट कीबोर्ड</string>
+	<string name="termux_soft_keyboard_enabled_only_if_no_hardware_off">हार्डवेयर कीबोर्ड कनेक्ट होने पर भी सॉफ्ट कीबोर्ड सक्षम किया जाएगा। (डिफ़ॉल्ट)</string>
+	<string name="termux_soft_keyboard_enabled_only_if_no_hardware_on">सॉफ्ट कीबोर्ड केवल तभी सक्षम किया जाएगा जब कोई हार्डवेयर कीबोर्ड कनेक्ट न हो।</string>
+	<!-- Terminal View Preferences -->
+	<string name="termux_terminal_view_preferences_title">टर्मिनल व्यू</string>
+	<string name="termux_terminal_view_preferences_summary">टर्मिनल व्यू के लिए प्राथमिकताएँ</string>
+	<!-- View Category -->
+	<string name="termux_terminal_view_view_header">व्यू</string>
+	<!-- Terminal View Margin Adjustment -->
+	<string name="termux_terminal_view_terminal_margin_adjustment_title">टर्मिनल मार्जिन समायोजन</string>
+	<string name="termux_terminal_view_terminal_margin_adjustment_off">टर्मिनल मार्जिन समायोजन अक्षम कर दिया जाएगा.</string>
+	<string name="termux_terminal_view_terminal_margin_adjustment_on">टर्मिनल मार्जिन समायोजन सक्षम किया जाएगा. इसे उस समस्या को ठीक करने का प्रयास करने के लिए सक्षम
+		किया जाना चाहिए जहां सॉफ्ट कीबोर्ड अतिरिक्त कुंजियों/टर्मिनल दृश्य के हिस्से को कवर करता है। यदि यह आपके डिवाइस
+		पर स्क्रीन फ़्लिकरिंग का कारण बनता है, तो इसे अक्षम करें। (डिफ़ॉल्ट)</string>
 </resources>

@@ -31,6 +31,7 @@ import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.IBinder;
 import android.widget.Toast;
+import org.appdevforall.codeonthego.logsender.utils.IdeName;
 import org.appdevforall.codeonthego.logsender.utils.Logger;
 
 /**
@@ -64,7 +65,7 @@ public class LogSenderService extends Service {
 	public void onDestroy() {
 		Logger.debug("[LogSenderService] [onDestroy]");
 		if (!logSender.isConnected() && !logSender.isBinding()) {
-			Logger.debug("Not bound to Code On The Go. Ignored.");
+			Logger.debug("Not bound to " + IdeName.of(this) + ". Ignored.");
 		} else {
 			Logger.warn("Service is being destroyed. Destroying log sender...");
 			logSender.destroy(getApplicationContext());
@@ -103,7 +104,7 @@ public class LogSenderService extends Service {
 		Logger.debug("[LogSenderService] [onTaskRemoved]", rootIntent);
 
 		if (!logSender.isConnected() && !logSender.isBinding()) {
-			Logger.debug("Not bound to Code On The Go. Ignored.");
+			Logger.debug("Not bound to " + IdeName.of(this) + ". Ignored.");
 			return;
 		}
 
@@ -118,13 +119,13 @@ public class LogSenderService extends Service {
 		boolean result = false;
 		try {
 			result = logSender.bind(getApplicationContext());
-			Logger.debug("Bind to Code On The Go:", result);
+			Logger.debug("Bind to " + IdeName.of(this) + ":", result);
 		} catch (Exception err) {
-			Logger.error(getString(R.string.msg_bind_service_failed), err);
+			Logger.error("Failed to bind to " + IdeName.of(this), err);
 		}
 
 		if (!result) {
-			Toast.makeText(this, getString(R.string.msg_bind_service_failed), Toast.LENGTH_SHORT).show();
+			Toast.makeText(this, getString(R.string.msg_bind_service_failed, IdeName.of(this)), Toast.LENGTH_SHORT).show();
 			actionStopService();
 		}
 	}
@@ -145,7 +146,7 @@ public class LogSenderService extends Service {
 		// Build the notification
 		final Builder builder = new Builder(this);
 		String title = getString(R.string.notification_title);
-		String text = getString(R.string.notification_text);
+		String text = getString(R.string.notification_text, IdeName.of(this));
 		builder.setContentTitle(title);
 		builder.setContentText(text);
 		builder.setStyle(new BigTextStyle().bigText(text));
