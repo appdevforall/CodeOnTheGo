@@ -13,7 +13,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPreempte
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.backingFilePath
 import org.appdevforall.codeonthego.memprof.Memprof
 import org.appdevforall.codeonthego.memprof.MemprofSpan
-import org.appdevforall.codeonthego.progress.ICancelChecker
+import org.appdevforall.codeonthego.tasks.createJobCancelChecker
 import org.appdevforall.codeonthego.utils.KeyedDebouncingAction
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
@@ -252,26 +252,30 @@ internal class IndexWorker(
 				// probably a non-kotlin file
 				?: return IndexOutcome.SKIPPED
 
-		return try {
-			// cmd.vf.path is not a plain field read (it builds a system-independent
-			// path string), so it must not be computed when nothing records it.
-			val detail = if (Memprof.sink != null) cmd.vf.path else null
-			val wrote =
-				Memprof.section("Index Kotlin file", detail) {
-					indexSourceFile(
-						project = project,
-						ktFile = ktFile,
-						fileIndex = fileIndex,
-						symbolsIndex = sourceIndex,
-						// A real (cancellable) checker so the scheduler can preempt this pass
-						// in favour of completion/diagnostics.
-						cancelChecker = ICancelChecker.Default(),
-						resolvesTo = resolvesTo,
-					)
-				}
-			if (wrote) IndexOutcome.INDEXED else IndexOutcome.SKIPPED
-		} catch (e: AnalysisPreemptedException) {
-			IndexOutcome.PREEMPTED
+		// A job per file: the checker leaves a completion handler on its job, and the worker's own job
+		// lives as long as the project.
+		return coroutineScope {
+			try {
+				// cmd.vf.path is not a plain field read (it builds a system-independent
+				// path string), so it must not be computed when nothing records it.
+				val detail = if (Memprof.sink != null) cmd.vf.path else null
+				val wrote =
+					Memprof.section("Index Kotlin file", detail) {
+						indexSourceFile(
+							project = project,
+							ktFile = ktFile,
+							fileIndex = fileIndex,
+							symbolsIndex = sourceIndex,
+							// Follows the worker's cancellation, so closing the project stops this file
+							// mid-analysis instead of waiting for it to finish.
+							cancelChecker = createJobCancelChecker(),
+							resolvesTo = resolvesTo,
+						)
+					}
+				if (wrote) IndexOutcome.INDEXED else IndexOutcome.SKIPPED
+			} catch (e: AnalysisPreemptedException) {
+				IndexOutcome.PREEMPTED
+			}
 		}
 	}
 

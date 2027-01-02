@@ -81,6 +81,19 @@ internal fun Throwable.isMissingClasspathFile(): Boolean =
 		.any { it is NoSuchFileException || it is FileNotFoundException }
 
 /**
+ * Whether a failure in this pass is a side effect of closing the project rather than a fault to report.
+ *
+ * Closing cancels every pass, waits a bounded time, then disposes the project under any pass still
+ * running, which fails on whatever service went first (ADFA-5658). Disposal tears services down before
+ * [Project.isDisposed] turns true, so the earlier cancellation is checked too. An edit also cancels the
+ * pass it supersedes; a real fault then shows up in the pass that replaces it.
+ */
+private fun isPassAbandoned(
+	project: Project,
+	cancelChecker: ICancelChecker,
+): Boolean = project.isDisposed || cancelChecker.isCancelled()
+
+/**
  * This resolver's answer, or null when it throws: e.g. the path's last refresh failed, so its future
  * completed exceptionally. Callers run outside any catch on a scope with no exception handler.
  */
@@ -217,7 +230,12 @@ internal suspend fun indexSourceFile(
 						object : KtTreeVisitorVoid() {
 							override fun visitDeclaration(dcl: KtDeclaration) {
 								checker.abortIfCancelled()
-								val symbol = with(session) { analyzeDeclaration(newFile.filePath, dcl, resolvesTo) }
+								val symbol =
+									with(session) {
+										analyzeDeclaration(newFile.filePath, dcl, resolvesTo) {
+											isPassAbandoned(project, cancelChecker)
+										}
+									}
 								checker.abortIfCancelled()
 								symbol?.let { list.add(it) }
 								super.visitDeclaration(dcl)
@@ -230,7 +248,9 @@ internal suspend fun indexSourceFile(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Throwable) {
-			if (e.isMissingClasspathFile()) {
+			if (isPassAbandoned(project, cancelChecker)) {
+				logger.debug("Index pass for {} failed after it was abandoned", newFile.filePath, e)
+			} else if (e.isMissingClasspathFile()) {
 				logger.debug("Skipping index pass for {}: dependency jar unavailable", newFile.filePath, e)
 			} else {
 				logger.error("Failed to index {}", newFile.filePath, e)
@@ -250,6 +270,7 @@ private fun KaSession.analyzeDeclaration(
 	filePath: String,
 	dcl: KtDeclaration,
 	resolvesTo: (Path, KtFile) -> Boolean,
+	isAbandoned: () -> Boolean,
 ): JvmSymbol? {
 	dcl.name ?: return null
 	return runCatching {
@@ -264,6 +285,10 @@ private fun KaSession.analyzeDeclaration(
 	}.onFailure { err ->
 		// runCatching catches Throwable, so preserve cancellation instead of reporting it as a failure.
 		if (err is CancellationException) throw err
+		if (isAbandoned()) {
+			logger.debug("Skipping symbol in {}: the pass was abandoned", filePath, err)
+			return@onFailure
+		}
 		if (err.isMissingClasspathFile()) {
 			logger.debug("Skipping symbol in {}: dependency jar unavailable during indexing", filePath, err)
 			return@onFailure

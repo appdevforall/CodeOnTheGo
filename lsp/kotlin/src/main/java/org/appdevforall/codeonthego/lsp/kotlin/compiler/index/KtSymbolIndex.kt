@@ -64,8 +64,10 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.StampedLock
 import kotlin.io.path.pathString
@@ -184,8 +186,21 @@ internal class KtSymbolIndex(
 		val ktFile: KtFile,
 	)
 
+	/** Once closed, turns a refresh away as cancelled, so callers do not report it as a fault. */
 	private val refreshExecutor: ExecutorService =
-		Executors.newFixedThreadPool(2) { r -> Thread(r, "KtCurrentFileRefresh").apply { isDaemon = true } }
+		ThreadPoolExecutor(
+			2,
+			2,
+			0L,
+			TimeUnit.MILLISECONDS,
+			LinkedBlockingQueue(),
+			{ r -> Thread(r, "KtCurrentFileRefresh").apply { isDaemon = true } },
+			{ _, _ -> throw indexClosed() },
+		)
+
+	/** Set when [close] stops taking refreshes; the ones still queued then end as cancelled. */
+	@Volatile
+	private var refreshesClosed = false
 
 	/** path -> in-flight/last-launched refresh; mutated only inside the per-key `compute` below. */
 	private val currentFiles = ConcurrentHashMap<Path, CompletableFuture<VersionedKtFile>>()
@@ -378,6 +393,7 @@ internal class KtSymbolIndex(
 							} catch (_: Throwable) {
 								null
 							}
+						if (refreshesClosed) throw indexClosed()
 						refreshToCurrent(RefreshTarget(p, version, doc), old)
 					}, refreshExecutor)
 				}
@@ -631,7 +647,7 @@ internal class KtSymbolIndex(
 		path: Path,
 		block: (LiveKtFile) -> R,
 	): R? {
-		val pin = acquirePin(path) { getCurrentVersionedKtFile(path)?.get() } ?: return null
+		val pin = acquirePin(path) { getCurrentVersionedKtFile(path)?.getOrCancelled() } ?: return null
 		try {
 			return block(PinnedKtFile(path, pin))
 		} finally {
@@ -983,25 +999,27 @@ internal class KtSymbolIndex(
 	suspend fun close() {
 		packageFilesRegistration.close()
 
-		/*
-		 * Cancel the worker rather than queueing a stop: a stop waits behind every queued file, and
-		 * a large pass outlasts the caller's bounded wait, so disposal would proceed under a live worker.
-		 */
-		scanningJob?.cancelAndJoin()
-		indexingJob?.cancelAndJoin()
-
-		/*
-		 * Cancel AND JOIN the index's own scope. Beyond the main worker loop drained above, the
-		 * debounced modifiedFileIndexer and queueOnFileChangedAsync coroutines also run
-		 * project.read { PsiManager ... }. Joining guarantees none survive into the caller's
-		 * Disposer.dispose(...), which would otherwise crash with "Project is already disposed" once
-		 * one of them touches the project after it is gone. This index owns `scope`.
-		 */
-		scope.coroutineContext[Job]?.cancelAndJoin()
+		try {
+			/*
+			 * Cancel AND JOIN the index's own scope: the scanner, the index worker, and the debounced
+			 * modifiedFileIndexer and queueOnFileChangedAsync coroutines, which all touch the project.
+			 * Joining keeps them out of the caller's Disposer.dispose(...), which would otherwise crash
+			 * with "Project is already disposed". This index owns `scope`.
+			 *
+			 * One cancel reaches them all before the first wait. The caller bounds that wait, so with a
+			 * cancel per worker a slow scanner used it up and the index worker was never told to stop
+			 * (ADFA-5658). Nor is a stop queued: it would wait behind every queued file.
+			 */
+			scope.coroutineContext[Job]?.cancelAndJoin()
+		} finally {
+			// Runs even when the caller's wait ended above. Not shutdownNow(): it drops queued refreshes
+			// without completing them, and a request waiting for one would block forever.
+			refreshesClosed = true
+			refreshExecutor.shutdown()
+		}
 
 		// Drain the refresh pool before disposal: refreshToCurrent runs project.read/write on it (same
 		// rationale as the scope join above). Bounded so a slow parse can't stall shutdown.
-		refreshExecutor.shutdownNow()
 		refreshExecutor.awaitTermination(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 	}
 }
@@ -1031,6 +1049,16 @@ internal fun KtSymbolIndex.findSymbolBySimpleName(
 	sourceIndex.findBySimpleName(name, limit, kinds) +
 		libraryIndex.findBySimpleName(name, limit, kinds)
 ).let { if (limit <= 0) it else it.take(limit) }
+
+private fun indexClosed() = CancellationException("Kotlin symbol index was closed")
+
+/** [CompletableFuture.get], with a cancellation thrown inside the future rethrown as itself. */
+private fun <T> CompletableFuture<T>.getOrCancelled(): T =
+	try {
+		get()
+	} catch (e: ExecutionException) {
+		throw e.cause as? CancellationException ?: e
+	}
 
 /** This future's value if it has completed normally, else `null`. */
 @VisibleForTesting
