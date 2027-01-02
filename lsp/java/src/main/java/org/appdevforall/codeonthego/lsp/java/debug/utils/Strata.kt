@@ -4,14 +4,8 @@ import com.sun.jdi.AbsentInformationException
 import com.sun.jdi.Location
 import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ReferenceType
-import org.jetbrains.kotlin.codegen.inline.KOTLIN_DEBUG_STRATA_NAME
-import org.jetbrains.kotlin.codegen.inline.KOTLIN_STRATA_NAME
-import org.jetbrains.kotlin.codegen.inline.SourceMapper
 
 const val JAVA_STRATUM = "Java"
-
-/** The compiler's placeholder file for generated code, which belongs to no call site. */
-private val FAKE_SOURCE_NAME = SourceMapper.FAKE_FILE_NAME
 
 val ReferenceType.isKotlinType: Boolean
 	get() =
@@ -131,7 +125,7 @@ fun isInlinedBody(
 	kotlinLine: Int,
 	javaLine: Int,
 ): Boolean {
-	if (kotlinSourceName == null || kotlinSourceName == FAKE_SOURCE_NAME) {
+	if (kotlinSourceName == null || kotlinSourceName == FAKE_FILE_NAME) {
 		return false
 	}
 

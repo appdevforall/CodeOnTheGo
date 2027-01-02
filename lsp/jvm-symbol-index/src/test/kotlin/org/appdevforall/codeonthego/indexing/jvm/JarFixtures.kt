@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
-import org.jetbrains.org.objectweb.asm.ClassWriter
-import org.jetbrains.org.objectweb.asm.Opcodes
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
