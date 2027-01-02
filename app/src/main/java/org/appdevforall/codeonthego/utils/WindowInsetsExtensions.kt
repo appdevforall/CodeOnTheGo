@@ -9,6 +9,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnAttach
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import com.google.android.material.card.MaterialCardView
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 
@@ -112,6 +113,20 @@ fun ContentEditorBinding.applyImmersiveModeInsets(systemBars: Insets) {
 
 	bottomSheet.updatePadding(top = systemBars.top)
 	bottomSheet.notifyVisiblePeekHeightChanged()
+}
+
+/**
+ * Keeps the content of this card above the keyboard.
+ *
+ * The card keeps its full height and gets a padding. Don't calculate with a measured height here: when the
+ * keyboard closes and opens again before the next layout, that height is already without the keyboard.
+ */
+fun MaterialCardView.keepContentAboveKeyboard(
+	imeInsets: Insets,
+	systemBars: Insets,
+) {
+	val keyboardHeight = (imeInsets.bottom - systemBars.bottom).coerceAtLeast(0)
+	setContentPadding(contentPaddingLeft, contentPaddingTop, contentPaddingRight, keyboardHeight)
 }
 
 /**
