@@ -196,7 +196,8 @@ class KotlinLanguageServer : ILanguageServer {
 		EventBus.getDefault().unregister(this)
 		session.shutdown()
 		scope.cancel("LSP is being shut down")
-		// Drops the VFS handlers too, closing their JAR handles; the registry shuts every server down on project close.
+		// Closes the VFS's JAR handles too. The compiler closes in the background, so an analysis may still be
+		// reading library files; those stay valid (see ListingJarFileSystem).
 		JarListingCache.SHARED.clear()
 	}
 
