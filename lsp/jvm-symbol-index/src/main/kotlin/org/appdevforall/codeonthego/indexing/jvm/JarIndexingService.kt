@@ -27,6 +27,7 @@ import org.appdevforall.codeonthego.indexing.service.IndexingService
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.projects.reportUnreadableClasspathJars
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.sqlite.CoGoSQLite
 import org.appdevforall.codeonthego.tasks.cancelIfActive
 import org.slf4j.LoggerFactory
@@ -153,7 +154,9 @@ abstract class JarIndexingService(
 	) {
 		try {
 			val unpinned = index.updatePins(prebuilt.bundle, prebuilt.all.mapTo(HashSet()) { it.identity })
-			if (unpinned > 0) log.info("[{}] Unpinned {} libraries CoGo no longer ships", id, unpinned)
+			if (unpinned > 0) {
+				log.info("[{}] Unpinned {} libraries {} no longer ships", id, unpinned, context.getString(R.string.app_name))
+			}
 			pinsUpdated = true
 		} catch (e: CancellationException) {
 			throw e

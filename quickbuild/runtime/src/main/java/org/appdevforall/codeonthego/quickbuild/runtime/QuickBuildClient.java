@@ -113,7 +113,7 @@ final class QuickBuildClient implements ServiceConnection {
 	 */
 	@Override
 	public void onBindingDied(ComponentName name) {
-		RuntimeLog.w("binding to CoGo died; rebinding");
+		RuntimeLog.w("binding to " + ideName() + " died; rebinding");
 		dropHost();
 		unbindQuietly();
 		scheduleRebind();
@@ -127,7 +127,7 @@ final class QuickBuildClient implements ServiceConnection {
 	 */
 	@Override
 	public void onNullBinding(ComponentName name) {
-		RuntimeLog.w("CoGo returned a null binding; retrying later");
+		RuntimeLog.w(ideName() + " returned a null binding; retrying later");
 		dropHost();
 		unbindQuietly();
 		scheduleRebind();
@@ -186,7 +186,7 @@ final class QuickBuildClient implements ServiceConnection {
 		// The binding stays valid; the framework restarts the service (BIND_AUTO_CREATE)
 		// and calls onServiceConnected again. Do NOT rebind manually here - a second
 		// bindService with the same connection would stack bindings.
-		RuntimeLog.w("CoGo deploy service disconnected; awaiting reconnect");
+		RuntimeLog.w(ideName() + " deploy service disconnected; awaiting reconnect");
 		dropHost();
 	}
 
@@ -287,7 +287,7 @@ final class QuickBuildClient implements ServiceConnection {
 			boolean binding = context.bindService(intent, this,
 					Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
 			if (!binding) {
-				RuntimeLog.w("bindService returned false; is CoGo installed?");
+				RuntimeLog.w("bindService returned false; is " + ideName() + " installed?");
 			}
 			return binding;
 		} catch (Throwable error) {
@@ -315,9 +315,9 @@ final class QuickBuildClient implements ServiceConnection {
 				rebindDelayMs = REBIND_MIN_DELAY_MS;
 			}
 			connectRejectionReported = false;
-			RuntimeLog.i("connected to CoGo (running gen " + runtime.runningGeneration() + ")");
+			RuntimeLog.i("connected to " + ideName() + " (running gen " + runtime.runningGeneration() + ")");
 		} catch (RemoteException error) {
-			RuntimeLog.e("connect() to CoGo failed", error);
+			RuntimeLog.e("connect() to " + ideName() + " failed", error);
 			abandonHandshake(connected);
 		} catch (RuntimeException error) {
 			// SecurityException (and any other binder-propagatable runtime exception) from
@@ -327,10 +327,10 @@ final class QuickBuildClient implements ServiceConnection {
 			// outlives its session, so repeating an EXPECTED rejection at W buries the real
 			// entries around it - an orphaned app produced 14 of these in one restart window.
 			if (connectRejectionReported) {
-				RuntimeLog.d("CoGo rejected connect() again; still standalone", error);
+				RuntimeLog.d(ideName() + " rejected connect() again; still standalone", error);
 			} else {
 				connectRejectionReported = true;
-				RuntimeLog.w("CoGo rejected connect(); continuing standalone", error);
+				RuntimeLog.w(ideName() + " rejected connect(); continuing standalone", error);
 			}
 			abandonHandshake(connected);
 		}
@@ -343,6 +343,11 @@ final class QuickBuildClient implements ServiceConnection {
 	 */
 	private synchronized void dropHost() {
 		host = null;
+	}
+
+	/** The IDE's current name, for log lines. */
+	private String ideName() {
+		return IdeName.of(appContext);
 	}
 
 	/** Queues one rebind attempt, doubling the delay up to {@link #REBIND_MAX_DELAY_MS}. */

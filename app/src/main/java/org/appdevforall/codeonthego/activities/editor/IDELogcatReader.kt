@@ -75,7 +75,7 @@ class IDELogcatReader {
 		val outputFile =
 			File(
 				Environment.ANDROIDIDE_HOME,
-				"logs/CodeOnTheGo-LOG-${dateFormat.format(date)}.txt",
+				"logs/IDE-LOG-${dateFormat.format(date)}.txt",
 			)
 
 		log.debug("Creating output file: {}", outputFile)
