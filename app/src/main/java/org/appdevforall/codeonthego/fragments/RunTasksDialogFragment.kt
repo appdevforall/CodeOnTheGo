@@ -33,19 +33,24 @@ import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.RecyclerView
 import androidx.transition.TransitionManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.transition.MaterialSharedAxis
 import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.activities.editor.HelpActivity
 import org.appdevforall.codeonthego.adapters.RunTasksListAdapter
 import org.appdevforall.codeonthego.databinding.LayoutRunTaskBinding
 import org.appdevforall.codeonthego.databinding.LayoutRunTaskDialogBinding
+import org.appdevforall.codeonthego.databinding.LayoutRunTaskRecentBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.models.Checkable
+import org.appdevforall.codeonthego.preferences.internal.BuildPreferences
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
@@ -55,6 +60,7 @@ import org.appdevforall.codeonthego.tasks.mainThreadHandler
 import org.appdevforall.codeonthego.utils.SingleTextWatcher
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
 import org.appdevforall.codeonthego.utils.doOnApplyWindowInsets
+import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
 import org.appdevforall.codeonthego.viewmodel.BuildViewModel
@@ -139,10 +145,7 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 			this.binding.flipper.displayedChild = it
 		}
 
-		viewModel.observeQuery(viewLifecycleOwner) {
-			val adapter = run.tasks.adapter as? RunTasksListAdapter? ?: return@observeQuery
-			adapter.filter(it)
-		}
+		viewModel.observeQuery(viewLifecycleOwner) { filterTasks(it) }
 
 		viewModel.observeHelpNavigation(viewLifecycleOwner) { event ->
 			event?.let {
@@ -201,6 +204,11 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 						return@setOnClickListener
 					}
 
+					if (buildService.isBuildInProgress) {
+						flashError(R.string.build_in_progress_warning)
+						return@setOnClickListener
+					}
+
 					val toRun = viewModel.selected.toList()
 					if (!buildViewModel.installsAnAppVariant(toRun)) {
 						buildService.executeTasks(*toRun.toTypedArray())
@@ -208,6 +216,7 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 						flashError(R.string.build_in_progress_warning)
 						return@setOnClickListener
 					}
+					BuildPreferences.addRecentGradleTasks(toRun)
 					dismiss()
 				}
 			}
@@ -240,16 +249,31 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 			viewModel.displayedChild =
 				if (viewModel.tasks.isNotEmpty()) CHILD_TASKS else CHILD_PROJECT_NOT_INITIALIZED
 
-			val onCheckChanged = { item: Checkable<GradleModels.GradleTask> ->
-				if (item.isChecked) {
-					viewModel.select(item.data.path)
-				} else {
-					viewModel.deselect(item.data.path)
-				}
-			}
-
-			run.tasks.adapter = RunTasksListAdapter(viewModel.tasks, onCheckChanged)
+			showTasks()
 		}
+	}
+
+	private fun showTasks() {
+		val onCheckChanged = { item: Checkable<GradleModels.GradleTask> ->
+			if (item.isChecked) {
+				viewModel.select(item.data.path)
+			} else {
+				viewModel.deselect(item.data.path)
+			}
+		}
+		val onClearRecent = {
+			BuildPreferences.clearRecentGradleTasks()
+			showTasks()
+		}
+
+		run.tasks.adapter =
+			recentFirstAdapter(viewModel.tasks, BuildPreferences.recentGradleTasks, onClearRecent, onCheckChanged)
+		filterTasks(viewModel.query)
+	}
+
+	private fun filterTasks(query: String) {
+		val adapter = run.tasks.adapter as? ConcatAdapter ?: return
+		adapter.adapters.filterIsInstance<RunTasksListAdapter>().forEach { it.filter(query) }
 	}
 
 	override fun onDestroyView() {
@@ -270,4 +294,82 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 			}
 		return height
 	}
+}
+
+/** Lists the tasks in [recentTaskPaths] first, in that order, under a label and above a line. */
+internal fun recentFirstAdapter(
+	tasks: List<Checkable<GradleModels.GradleTask>>,
+	recentTaskPaths: List<String>,
+	onClearRecent: () -> Unit,
+	onCheckChanged: (Checkable<GradleModels.GradleTask>) -> Unit,
+): ConcatAdapter {
+	val (recent, others) = tasks.partition { it.data.path in recentTaskPaths }
+	val recentAdapter =
+		RunTasksListAdapter(recent.sortedBy { recentTaskPaths.indexOf(it.data.path) }, onCheckChanged)
+	val othersAdapter = RunTasksListAdapter(others, onCheckChanged)
+	val label =
+		SectionRowAdapter(recentAdapter) { parent ->
+			val binding = LayoutRunTaskRecentBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+			binding.clear.setOnClickListener { onClearRecent() }
+			binding.root.applyLongPressRecursively {
+				TooltipManager.showIdeCategoryTooltip(it.context, it, TooltipTag.PROJECT_GRADLE_TASKS)
+				true
+			}
+			binding.root
+		}
+	val line =
+		SectionRowAdapter(recentAdapter, othersAdapter) { parent ->
+			MaterialDivider(parent.context).apply {
+				layoutParams =
+					RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+						val margin = parent.context.dpToPx(8f)
+						updateMargins(top = margin, bottom = margin)
+					}
+			}
+		}
+	return ConcatAdapter(label, recentAdapter, line, othersAdapter)
+}
+
+/** A single row, present only while every one of [neighbors] has rows. */
+private class SectionRowAdapter(
+	private vararg val neighbors: RecyclerView.Adapter<*>,
+	private val createView: (ViewGroup) -> View,
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+	private var isShown = shouldShow()
+
+	init {
+		val observer =
+			object : RecyclerView.AdapterDataObserver() {
+				override fun onItemRangeInserted(
+					positionStart: Int,
+					itemCount: Int,
+				) = update()
+
+				override fun onItemRangeRemoved(
+					positionStart: Int,
+					itemCount: Int,
+				) = update()
+			}
+		neighbors.forEach { it.registerAdapterDataObserver(observer) }
+	}
+
+	private fun shouldShow() = neighbors.all { it.itemCount > 0 }
+
+	private fun update() {
+		if (isShown == shouldShow()) return
+		isShown = !isShown
+		if (isShown) notifyItemInserted(0) else notifyItemRemoved(0)
+	}
+
+	override fun getItemCount() = if (isShown) 1 else 0
+
+	override fun onCreateViewHolder(
+		parent: ViewGroup,
+		viewType: Int,
+	) = object : RecyclerView.ViewHolder(createView(parent)) {}
+
+	override fun onBindViewHolder(
+		holder: RecyclerView.ViewHolder,
+		position: Int,
+	) = Unit
 }

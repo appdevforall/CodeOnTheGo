@@ -36,6 +36,9 @@ object BuildPreferences {
 	const val GRADLE_COMMANDS = "idepref_build_gradleCommands"
 	const val CUSTOM_GRADLE_INSTALLATION = "idepref_build_customGradleInstallation"
 	const val LAUNCH_APP_AFTER_INSTALL = "ide.build.run.launchAppAfterInstall"
+	const val RECENT_GRADLE_TASKS = "idepref_build_recentGradleTasks"
+
+	private const val MAX_RECENT_GRADLE_TASKS = 10
 
 	/** Switch for Gradle `--debug` option. */
 	var isDebugEnabled: Boolean
@@ -105,4 +108,19 @@ object BuildPreferences {
 		set(value) {
 			prefManager.putBoolean(LAUNCH_APP_AFTER_INSTALL, value)
 		}
+
+	/** Paths of the Gradle tasks the user last ran by name, in any project, most recent first. */
+	val recentGradleTasks: List<String>
+		get() = prefManager.getString(RECENT_GRADLE_TASKS, null)?.lines() ?: emptyList()
+
+	/** Puts [taskPaths] at the front of [recentGradleTasks], dropping the oldest beyond the limit. */
+	fun addRecentGradleTasks(taskPaths: List<String>) {
+		val recent = (taskPaths + recentGradleTasks).distinct().take(MAX_RECENT_GRADLE_TASKS)
+		prefManager.putString(RECENT_GRADLE_TASKS, recent.joinToString("\n"))
+	}
+
+	/** Forgets every task in [recentGradleTasks]. */
+	fun clearRecentGradleTasks() {
+		prefManager.remove(RECENT_GRADLE_TASKS)
+	}
 }
