@@ -107,11 +107,6 @@ interface IEditorHandler {
 	 */
 	suspend fun saveAllResult(progressConsumer: ((progress: Int, total: Int) -> Unit)? = null): SaveResult
 
-	suspend fun saveResult(
-		index: Int,
-		result: SaveResult,
-	)
-
 	fun closeFile(index: Int) = closeFile(index) {}
 
 	fun closeFile(

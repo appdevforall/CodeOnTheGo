@@ -81,8 +81,10 @@ class IdeFloatingTabController(
 			// Again, now that unsaved text is on disk: it can be larger than the file it replaced.
 			if (activity.refuseIfTooLarge(file)) return@launch
 			panel.markAsSaved()
-			// Looked up again: another tab can have closed during the save.
-			activity.closeFile(activity.findIndexOfEditorByFile(file)) {}
+			// Not fileIndex: another tab, or this one, may have closed during the save.
+			val index = activity.findIndexOfEditor(panel)
+			if (index < 0) return@launch
+			activity.closeFile(index) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),

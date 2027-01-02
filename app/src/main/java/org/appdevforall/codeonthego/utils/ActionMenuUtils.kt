@@ -164,6 +164,22 @@ object ActionMenuUtils {
 
 		popupWindow.capHeightToSpaceBelow(anchorView, binding.root)
 		popupWindow.showAsDropDown(anchorView, 0, 0)
+		popupWindow.dismissWith(anchorView)
+	}
+
+	/**
+	 * Closes this menu when [tab] goes away. A tab can close by itself when its file cannot be read,
+	 * and Close and Close others would then act on the tab that took its place.
+	 */
+	private fun PopupWindow.dismissWith(tab: View) {
+		val listener =
+			object : View.OnAttachStateChangeListener {
+				override fun onViewAttachedToWindow(v: View) = Unit
+
+				override fun onViewDetachedFromWindow(v: View) = dismiss()
+			}
+		tab.addOnAttachStateChangeListener(listener)
+		setOnDismissListener { tab.removeOnAttachStateChangeListener(listener) }
 	}
 }
 

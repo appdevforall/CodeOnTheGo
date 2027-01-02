@@ -73,6 +73,8 @@ class UndockDuringInstantHideTest {
 		every { panel.file } returns File("/tmp/adfa40/Main.kt")
 		every { panel.isModified } returns false
 		every { activity.getEditorAtIndex(0) } returns panel
+		// The tab is still open after the save; there is no real tab to find.
+		every { activity.findIndexOfEditor(panel) } returns 0
 		every { activity.closeFile(any(), any()) } returns Unit
 		// Injected by Koin, which this test does not start.
 		every { activity.recentProjectRepository } returns mockk(relaxed = true)

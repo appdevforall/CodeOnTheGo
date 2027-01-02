@@ -1424,7 +1424,7 @@ abstract class BaseEditorActivity :
 						) {
 							// Looked up on tap: the tab can have moved, or its file been renamed, since the
 							// menu opened.
-							self.undockFileTab(self.findIndexOfEditorByFile(editor?.file))
+							editor?.let { self.undockFileTab(self.findIndexOfEditor(it)) }
 						},
 					) + pluginItems
 				} else {

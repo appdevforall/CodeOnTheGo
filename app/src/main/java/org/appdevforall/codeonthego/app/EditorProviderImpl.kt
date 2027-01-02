@@ -5,7 +5,6 @@ import android.os.Looper
 import androidx.lifecycle.lifecycleScope
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
@@ -15,7 +14,6 @@ import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
-import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorServiceImpl
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
@@ -27,6 +25,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -250,22 +249,12 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		if (activity.editorViewModel.getCurrentFile() == null) return false
-		activity.lifecycleScope.launch {
-			// Read here, on the main thread, where saveResult looks up its editor in the same step: a
-			// plugin can call this off the main thread, and a tab can close or be renamed before this
-			// runs. By file, because the current index is not updated when an earlier tab closes
-			// while a plugin tab is selected.
-			val file = activity.editorViewModel.getCurrentFile() ?: return@launch
-			try {
-				activity.saveResult(activity.findIndexOfEditorByFile(file), SaveResult())
-			} catch (e: CancellationException) {
-				throw e
-			} catch (e: Exception) {
-				// A failed write is thrown, and uncaught it would crash the app and lose the text.
-				log.error("Failed to save {}", file.name, e)
-			}
-		}
+		// The file and its editor at the time of the call. Before the save runs, another tab may close or
+		// be selected, and a rename gives the editor another file. The plugin's access was checked just
+		// before this, which leaves a small gap (ADFA-7856).
+		val file = getCurrentFile() ?: return false
+		val editor = activity.getEditorForFile(file)
+		activity.lifecycleScope.launch { activity.saveFileResult(file, editor = editor) }
 		return true
 	}
 
@@ -487,14 +476,18 @@ class EditorProviderImpl(
 	 * thread doesn't process the edit within [MAIN_EDIT_TIMEOUT_SECONDS] the call logs a
 	 * warning and returns `false` rather than hanging the plugin's thread or throwing
 	 * through to an uncaught-exception handler - a deadlocked UI should not be able to take
-	 * the IDE down with it.
+	 * the IDE down with it. A [block] that has not started by then never runs, so `false` does
+	 * not turn into an edit later.
 	 */
 	private inline fun onMain(crossinline block: () -> Boolean): Boolean {
 		if (Looper.myLooper() === mainHandler.looper) return block()
 		val latch = CountDownLatch(1)
 		val resultRef = AtomicReference(false)
 		val errorRef = AtomicReference<Throwable?>(null)
+		// Set by whichever comes first: the main thread starting the block, or the caller giving up.
+		val claimed = AtomicBoolean(false)
 		mainHandler.post {
+			if (!claimed.compareAndSet(false, true)) return@post
 			try {
 				resultRef.set(block())
 			} catch (t: Throwable) {
@@ -503,7 +496,12 @@ class EditorProviderImpl(
 				latch.countDown()
 			}
 		}
-		if (!latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+		var finished = latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+		if (!finished && !claimed.compareAndSet(false, true)) {
+			// It started just in time, so wait for its real result.
+			finished = latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+		}
+		if (!finished) {
 			log.warn(
 				"Main thread did not process plugin edit within {}s; aborting",
 				MAIN_EDIT_TIMEOUT_SECONDS,

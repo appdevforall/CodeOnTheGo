@@ -40,7 +40,6 @@ import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.models.OpenedFile
 import org.appdevforall.codeonthego.models.OpenedFilesCache
 import org.appdevforall.codeonthego.models.Range
-import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
@@ -356,15 +355,24 @@ class EditorFileSizeLimitTest {
 
 	@Test
 	fun `a save counts as running as soon as it has its editor`() {
-		val view = addFileTab(tempFolder.newFile("edited.txt"), modified = true)
+		val file = tempFolder.newFile("edited.txt")
+		val view = addFileTab(file, modified = true)
 		coEvery { view.save() } returns true
-
-		waitForCoroutinesOf {
-			activity.lifecycleScope.launch { activity.saveResult(0, SaveResult()) }
-			// Otherwise a recreate right now releases the editor, and the save writes nothing.
-			assertThat(activity.areFilesSaving()).isTrue()
+		var savingAfterLookup: Boolean? = null
+		every { view.isModified } answers {
+			// First read in the main-thread step that finds the editor. The posted check runs right after it.
+			if (savingAfterLookup == null) {
+				Handler(Looper.getMainLooper()).postAtFrontOfQueue {
+					savingAfterLookup = savingAfterLookup ?: activity.areFilesSaving()
+				}
+			}
+			true
 		}
 
+		waitForCoroutinesOf { activity.lifecycleScope.launch { activity.saveFileResult(file) } }
+
+		// Otherwise a recreate right then releases the editor, and the save writes nothing.
+		assertThat(savingAfterLookup).isTrue()
 		assertThat(activity.areFilesSaving()).isFalse()
 		coVerify(exactly = 1) { view.save() }
 	}
