@@ -11,8 +11,9 @@ requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released 
 - `upstream/requery/`: requery's sqlite-android 3.49.0 release (Apache-2.0): its `LICENSE`, the Java sources, the JNI glue in `jni/sqlite/`, the manifest and the keep rules. Only those files. requery's unreleased master (`0bbaa7a8b`, SQLite 3.50.4) differs from 3.49.0 only in build files and the SQLite version, so this is the same Java and JNI code.
 - `upstream/aosp/`: three files from AOSP's `external/sqlite` (Apache-2.0) at commit `38878b88`, the one `AOSP_COMMIT` names: Android's phone-number comparison (`PhoneNumberUtils.cpp`, `PhoneNumberUtils.h`, `OldPhoneNumberUtils.cpp`). Its `NOTICE` goes to `META-INF`. See Android's SQL functions.
 - `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
-- `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code.
+- `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code. `0004-android-collations.patch` removes requery's `LOCALIZED`, which compares bytes, and registers ours and `UNICODE`; see Android's collations.
 - `src/main/cpp/cogo_android.cpp`: Android's own SQL functions, ported from AOSP's `sqlite3_android.cpp`. See Android's SQL functions.
+- `src/main/cpp/cogo_collations.cpp`: Android's `LOCALIZED` and `UNICODE` collations. See Android's collations.
 - `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`) except one, eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
 - `src/main/resources/META-INF/`: requery's license (it has no NOTICE file), AOSP's `external/sqlite` NOTICE and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
 
@@ -90,6 +91,30 @@ To back up or copy a database:
 
 An app that wants Android's interval runs `PRAGMA wal_autocheckpoint=100` with `rawQuery` inside a transaction, and reads the row it returns. In WAL mode a `rawQuery` outside a transaction can run on a read connection, and the interval that counts is the one of the connection that commits. The setting is not stored in the file, so set it each time the database is opened. We have not measured the speed of the two intervals.
 
+## Android's collations
+
+`COLLATE LOCALIZED` and `COLLATE UNICODE` sort text as the phone's SQLite does (ADFA-7948):
+
+| | Language | `'ana' = 'Ana'`, `'ana' = 'aná'` |
+|---|---|---|
+| `LOCALIZED` | the database's locale: the phone's when it was opened, or the one given to `setLocale` | equal |
+| `UNICODE` | the process's default locale when the connection opened | different |
+
+So a `UNIQUE` index on a `LOCALIZED` column takes only one of "Ana", "ana" and "aná", as on Android.
+
+Android's SQLite calls ICU's C library, which apps can't use before Android 13. Ours calls `java.text.Collator`, which on Android is the same phone's ICU. The order can change with the Android version, as Android's own does; see the indexes after an Android update below.
+
+Android's `LOCALIZED` uses only the language, country and variant of the locale, not its script or extensions: with the phone in Serbian (Latin) it sorts as for Serbian in Cyrillic. Ours does the same, so that both read the same index.
+
+- **Existing `LOCALIZED` indexes.** Earlier builds of this library, and requery's, compare bytes. An index that one of them built is in the wrong order for this one, so a search that uses it can miss rows. Opening the database rebuilds these indexes only when the locale changed. Run `REINDEX LOCALIZED` once on such a database; ADFA-7949 will do it for you. If a `UNIQUE` index holds two values that are now equal, such as "Ana" and "ana", `REINDEX` fails with `UNIQUE constraint failed`. Remove the duplicates first. An index that the phone's SQLite built is already in the right order.
+- **A `UNIQUE` `LOCALIZED` index and a new language.** Two values can differ in one language and be equal in another: "Åberg" and "Aberg" differ in Swedish and are equal in German. If an index holds both when the locale changes, the database no longer opens for writing, on Android and here. This library's message is "Failed to change locale for db". `SQLiteOpenHelper.getReadableDatabase` then opens it read-only without an error, and searches that use the index can miss rows. To recover, call `Locale.setDefault` with the old locale, open the database, remove the duplicates and close it, then set the new locale. If `setLocale` on an open database hits the same problem, it returns normally, and later calls fail.
+- **`UNICODE` indexes and the default locale.** Nothing rebuilds a `UNICODE` index when the phone's language changes, on Android or here, so a search that uses the index can miss rows. After a change, close the database, open it again, then run `REINDEX UNICODE`. On a database that stayed open, `REINDEX` uses the old order.
+- **Indexes after an Android update.** An update can change the sort order of a language. Nothing rebuilds the indexes then, on Android or here. Run `REINDEX LOCALIZED` and `REINDEX UNICODE` after one.
+- **Connections that use another order than the index.** A database opened read-only is not rebuilt for a new language. A connection that stays open keeps its old order after another one has rebuilt the indexes for a new language. In both cases a search that uses the index can miss rows, and in the second a write can put a row in the wrong place, in a `UNICODE` index too. After a language change, close every connection before you open any, then open the database for writing first. If an old connection wrote after the change, also run `REINDEX LOCALIZED` and `REINDEX UNICODE`. Android has the same limits.
+- **A default locale with a sort extension, on Android 9.** A language tag can ask for a special order, such as German phone book order (`de-DE-u-co-phonebk`). If an app on Android 9 makes such a locale its default before anything in the process has used a locale with an extension, a bug in that version's Java ICU ignores the special order, in `java.text.Collator` and so in our `UNICODE`. Android's own `UNICODE` uses it. Android 11 and 13 don't have the bug; Android 7 to 8.1 and 10 were not tested. `LOCALIZED` ignores extensions, so it is not affected.
+- **Java errors.** SQLite gives a collation no way to report an error. If Java runs out of memory or stack during a comparison, the process stops, even if the app would catch the error, because a wrong answer could damage an index. This applies to a `SELECT` too. SQLite undoes the unfinished transaction the next time the database is opened.
+- **Speed.** Each comparison is a call from C to Java, so it is slower than Android's. A sort of 100,000 rows took 14.5 s against 3.2 s on a Galaxy J7 with Android 9, and 2.0 s against 0.4 s on a Galaxy S20 FE with Android 13.
+
 ## Android's SQL functions
 
 The phone's SQLite has SQL functions that Android adds and SQLite doesn't have (ADFA-7457). Code written for it can call them, so this library adds them too, with Android 11's behavior on every Android version:
@@ -99,8 +124,8 @@ The phone's SQLite has SQL functions that Android adds and SQLite doesn't have (
 
 So code that calls only these works here as it does on the phone's SQLite. The rest of what Android adds is not here:
 
-- `LOCALIZED` exists, but compares bytes instead of sorting by the phone's language. `UNICODE` and `PHONEBOOK` don't exist, so a query or index that names one fails.
-- There is no ICU: `upper()`, `lower()` and `LIKE` change or ignore case only for ASCII letters, and `REGEXP` has no implementation.
+- `PHONEBOOK`, a third collation, which AOSP's source says not to use. A query or index that names it fails.
+- `upper()`, `lower()` and `LIKE` change or ignore case only for ASCII letters, and `REGEXP` has no implementation.
 - `_DELETE_FILE(path)`, which Android's MediaProvider called from triggers, is left out on purpose: SQL stored in a database file from elsewhere, in a view, a trigger or a column's default, could delete the user's files with it.
 - `_TOKENIZE`, which Android compiled out from Android 10, and `_LOG`, compiled out on every version.
 
@@ -113,7 +138,7 @@ The full-text search versions of each: Android's SQLite has FTS3 and FTS4, and t
 
 ## Testing
 
-The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database. `AndroidFunctionsTest` runs AOSP's own phone-number test cases on this library and, on Android 9 and later, on the phone's SQLite (older Android has an older comparator), and checks that `_DELETE_FILE` is absent and that SQL's `load_extension()` stays off. ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
+The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database. `AndroidFunctionsTest` runs AOSP's own phone-number test cases on this library and, on Android 9 and later, on the phone's SQLite (older Android has an older comparator), and checks that `_DELETE_FILE` is absent and that SQL's `load_extension()` stays off. `CollationsTest` compares both collations with the phone's SQLite for every pair of 73 names in ten locales, checks an index that the phone's SQLite built, and writes the time of a sort of 100,000 rows to the log (`adb logcat -s CollationsTest`). ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
 
 To run the tests, build the test APK with `:subprojects:sqlite-android:assembleDebugAndroidTest`, then install it, run it and remove it with adb. Gradle's `connectedDebugAndroidTest` fails in this repository before any test runs (ADFA-5258; `docs/process/learnings.md`):
 
