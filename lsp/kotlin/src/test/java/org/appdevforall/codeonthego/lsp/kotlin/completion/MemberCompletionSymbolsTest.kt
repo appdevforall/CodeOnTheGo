@@ -2,7 +2,12 @@ package org.appdevforall.codeonthego.lsp.kotlin.completion
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
+import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.components.KaClassTypeBuilder
+import org.jetbrains.kotlin.analysis.api.symbols.KaClassLikeSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaNamedSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -22,6 +27,11 @@ class MemberCompletionSymbolsTest : KtLspTest() {
 			}
 		}
 
+		class WithNested {
+			class Nested
+			companion object
+		}
+
 		object Registry {
 			fun lookup(): Int = 0
 		}
@@ -36,6 +46,7 @@ class MemberCompletionSymbolsTest : KtLspTest() {
 	private fun membersAfter(
 		qualified: String,
 		body: String,
+		wrapSession: (KaSession) -> KaSession = { it },
 	): MemberNames {
 		createSourceFile("test/Declarations.kt", declarations)
 		val file: KtFile =
@@ -46,7 +57,7 @@ class MemberCompletionSymbolsTest : KtLspTest() {
 				.single { it.text == qualified }
 				.receiverExpression
 		return analyzeMaybeDanglingForTest(file) {
-			val symbols = memberCompletionSymbols(receiver, isSafeCall = false) { true }!!
+			val symbols = wrapSession(this).memberCompletionSymbols(receiver, isSafeCall = false) { true }!!
 			MemberNames(
 				members = symbols.members.mapNotNull { (it as? KaNamedSymbol)?.name?.asString() },
 				hasExtensionReceiver = symbols.extensionReceiverType != null,
@@ -76,6 +87,23 @@ class MemberCompletionSymbolsTest : KtLspTest() {
 
 		assertThat(names.members).contains("make")
 		assertThat(names.hasExtensionReceiver).isTrue()
+	}
+
+	@OptIn(KaImplementationDetail::class)
+	@Test
+	fun `a companion type that cannot be built keeps the static members`() {
+		val names =
+			membersAfter("WithNested.Nested()", "WithNested.Nested()") { session ->
+				object : KaSession by session {
+					override fun buildClassType(
+						symbol: KaClassLikeSymbol,
+						init: KaClassTypeBuilder.() -> Unit,
+					): KaType = error("cannot build the type")
+				}
+			}
+
+		assertThat(names.members).contains("Nested")
+		assertThat(names.hasExtensionReceiver).isFalse()
 	}
 
 	@Test

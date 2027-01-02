@@ -114,4 +114,25 @@ class CollectUpToLimitTest {
 
 		assertThat(kept).containsExactly("keepA", "keepB")
 	}
+
+	@Test
+	fun `a failing source does not stop the ones after it`() {
+		val kept = mutableListOf<String>()
+		val failsWhenQueried: () -> Sequence<String> = { error("query failed") }
+		val failsWhileRead: () -> Sequence<String> = {
+			sequence {
+				yield("a")
+				error("read failed")
+			}
+		}
+
+		val accepted =
+			collectUpToLimit(limit = 10, sources = listOf(failsWhenQueried, failsWhileRead, source("b"))) { item ->
+				kept += item
+				true
+			}
+
+		assertThat(accepted).isEqualTo(2)
+		assertThat(kept).containsExactly("a", "b").inOrder()
+	}
 }
