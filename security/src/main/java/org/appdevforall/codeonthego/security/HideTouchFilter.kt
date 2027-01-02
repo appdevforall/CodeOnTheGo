@@ -25,7 +25,8 @@ import android.view.MotionEvent
  * splits a gesture between the views under the fingers, so a finger on a button that lifts before the
  * others would click it, before the tap is complete. Once a third finger lands while the triggers are on,
  * or the hide engages, the window gets one cancel and then nothing until the next gesture. The third
- * finger, not the second: a pinch takes two. One for each window, since a window has its own gesture.
+ * finger, not the second: a pinch takes two. One for each window, since a window has its own gesture; the
+ * fingers on the app's other windows count too ([SharedTap]).
  *
  * @param triggersOn whether the tap may hide here now.
  * @param watch sees every touch, whatever the window gets.
@@ -44,9 +45,11 @@ internal class HideTouchFilter(
 		dispatch: (MotionEvent) -> T,
 	): T {
 		watch(event)
+		val on = triggersOn()
+		val shared = on && InstantHide.sharedTap.onTouchEvent(this, context, event)
 		if (event.actionMasked == MotionEvent.ACTION_DOWN) withholding = false
 		if (withholding) return withheld
-		val tapping = event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT && triggersOn()
+		val tapping = shared || (on && event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT)
 		if (!tapping && !InstantHide.isHidden(context)) return dispatch(event)
 		withholding = true
 		val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }

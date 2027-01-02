@@ -269,21 +269,21 @@ object GestureDetectorHelper {
 				hypot(now.x - landed.x, now.y - landed.y) > limitPx
 			}
 		}
+	}
 
-		/**
-		 * Where a finger is on the screen, not in the view: up to Android 15, ViewGroup shifts every event into
-		 * the child's coordinates but a cancel. The rehearsal's view is below a title bar. Android 9 tells the
-		 * first finger's place only. Its distance from the view's holds for the others while the window is not
-		 * scaled, as a phone's own small floating window is.
-		 */
-		private fun screenPoint(
-			event: MotionEvent,
-			index: Int,
-		) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-			PointF(event.getRawX(index), event.getRawY(index))
-		} else {
-			PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
-		}
+	/**
+	 * Where a finger is on the screen, not in the view: up to Android 15, ViewGroup shifts every event into
+	 * the child's coordinates but a cancel. The rehearsal's view is below a title bar. Android 9 tells the
+	 * first finger's place only. Its distance from the view's holds for the others while the window is not
+	 * scaled, as a phone's own small floating window is.
+	 */
+	internal fun screenPoint(
+		event: MotionEvent,
+		index: Int,
+	) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+		PointF(event.getRawX(index), event.getRawY(index))
+	} else {
+		PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
 	}
 
 	/**

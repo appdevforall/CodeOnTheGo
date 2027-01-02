@@ -30,17 +30,25 @@ large screen included.
   and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
   [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
-  completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
-  in bold red that an open menu may block the hide (`DialogsWarning`). The editor's error box and its parameter
-  hints are views in the editor's own window (`BaseEditorWindow`), so both gestures work on them. The name
-  badge of a peer in shared editing (`PeerCursorWindow`) is a popup, but takes no touches, so they reach the
-  editor's window. With one of three fingers on a popup, the other two still click what is under them. A dialog built on a context
-  that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
-  windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
-  Android 9 closes a dialog as the first finger lands outside it, before the others land or the wipe
-  circle is drawn, so there, while Instant Hide or Instant Wipe is armed, a touch that starts outside a
-  dialog reaches it only as the last finger lifts, which is when later versions close one, and not at all
-  once a third finger lands with Instant Hide armed.
+  completion list, a help tooltip) has no `Window` to hook, so `InstantHide` takes the popup itself from its
+  root view, a hidden API too, and sets a touch interceptor on it, which sees each touch first (`PopupTouches`,
+  ADFA-7797). It follows a floating window's rules, as it can belong to one. While Instant Hide is armed, a screen
+  and a dialog also stop splitting a gesture with other windows (`FLAG_SPLIT_TOUCH`), as a popup does while either
+  feature is armed. So three fingers count with one on the code and two on the completion list or the keyboard. The
+  price: a key pressed while another finger still rests on the code does not type. Android 16 ignores the flag, so
+  the fingers on the app's windows are also counted together (`SharedTap`); a finger on the keyboard, which is
+  another app's window, does not count there. The two menus of the Add-ons
+  Manager are Compose popups, which take no interceptor, so a tap on one does nothing; the Security page warns in bold
+  red that an open menu may block the hide (`DialogsWarning`).
+  The editor's error box and its parameter hints are views in the editor's own window (`BaseEditorWindow`), so both
+  gestures work on them. The name badge of a peer in shared editing (`PeerCursorWindow`) takes no touches, so they
+  reach the editor's window. A dialog built on a context that is not an activity belongs to no activity, so a tap
+  on it does nothing. Should a future Android block these hidden APIs, neither gesture is seen on a dialog or a popup.
+  Android closes a popup, and Android 9 a dialog too, as the first finger lands outside it, before the others
+  land or the wipe circle is drawn. So while Instant Hide or Instant Wipe is armed, such a touch reaches it
+  only as the last finger lifts, which is when later versions close a dialog, and not at all once a third
+  finger lands with Instant Hide armed (`HeldTouch`). A popup open since before either was armed is watched
+  from the next time it opens.
   Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
   click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
   nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
@@ -528,10 +536,14 @@ moves the window instead.
 A phone setting for three-finger gestures turned on after Instant Hide could still take the exit gesture from the
 game, if that phone keeps the third finger from the app altogether. Turning that setting off again gives the gesture back.
 
-The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
-Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and
-face-down triggers still hide over a popup; nothing else wipes. The Security page says so in bold red,
-and to close it first with Back, or turn the phone face down to hide (`DialogsWarning`).
+The three-finger tap and the wipe circle are not seen on the two menus of the Add-ons Manager, which are
+Compose popups, nor on the on-screen keyboard, which is another app's window. Up to Android 15, a three-finger tap that starts
+beside the keyboard still counts (see Three-finger tap above). The screen-off and face-down triggers still hide over them; nothing else wipes. The Security page tells the user in
+bold red to close a menu or a list first with Back, or to turn the phone face down to hide (`DialogsWarning`).
+
+While either feature is armed, a tap beside an open popup closes the popup as the finger lifts, not as it lands. A
+popup that leaves the touches beside it to the window behind, such as the completion list, still closes as the finger
+lands, and that window sees the tap.
 
 ## Pieces
 
@@ -540,6 +552,9 @@ and to close it first with Back, or turn the phone face down to hide (`DialogsWa
 | `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap (hide) and single-finger circle-sweep (wipe) detectors (unit-tested). |
 | `InstantHide.kt` | Mounts a controller on every activity, runs the screen-off and face-down triggers, hides, and redirects to the disguise while hidden. |
 | `HideTouchFilter.kt` | Keeps a three-finger tap from clicking what is under the fingers. One per window. |
+| `HeldTouch.kt` | Keeps a gesture that starts outside a dialog or popup from closing it too soon. |
+| `SharedTap.kt` | Sees a three-finger tap whose fingers land on more than one window (unit-tested). |
+| `PopupTouches.kt` | Finds the popup of a root view and shows its touches to the triggers (unit-tested). |
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
