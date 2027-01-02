@@ -31,12 +31,16 @@ large screen included.
   [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
   completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
-  in bold red that an open menu may block the hide (`DialogsWarning`). A dialog built on a context
+  in bold red that an open menu may block the hide (`DialogsWarning`). The editor's error box and its parameter
+  hints are views in the editor's own window (`BaseEditorWindow`), so both gestures work on them. The name
+  badge of a peer in shared editing (`PeerCursorWindow`) is a popup, but takes no touches, so they reach the
+  editor's window. With one of three fingers on a popup, the other two still click what is under them. A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
-  Android 9 closes a dialog as the first finger lands outside it, before the others land, so there,
-  while armed, a touch that starts outside a dialog reaches it only as the last finger lifts, which is
-  when later versions close one, and not at all once a third finger lands.
+  Android 9 closes a dialog as the first finger lands outside it, before the others land or the wipe
+  circle is drawn, so there, while Instant Hide or Instant Wipe is armed, a touch that starts outside a
+  dialog reaches it only as the last finger lifts, which is when later versions close one, and not at all
+  once a third finger lands with Instant Hide armed.
   Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
   click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
   nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
@@ -82,6 +86,9 @@ The exit gesture is the only way out, and the game shows none, since that would 
 the switch does not turn on where the touchscreen can't report the gesture: `canReportThreeFingers`
 wants the platform's five-point feature, the only one above two points, or three fingers seen at once on
 any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
+Even a touchscreen that reports it may not deliver it: some phones keep three-finger gestures for themselves (seen
+on an OPPO CPH2471, ColorOS, whose system takes every three-finger touch from the app). No API tells, so Instant Hide
+turns on only once the user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
 reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
 arming gets no such question; Settings always says to turn it off before using the taps or the circle
@@ -348,9 +355,11 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   icon switch, closing the floating windows, masking the notifications, removing the other tasks) stay quiet
   when they fail. The disguise it then shows still logs a failure to read or repair its launcher icon
   (`LauncherAliasManager.stealthIcon`, `reconcile`), as it does after a hide; neither line mentions a wipe.
-- **Practice**: arming either feature opens a safe, full-screen gesture rehearsal
+- **Practice**: turning either switch on opens a safe, full-screen gesture rehearsal
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
-  hides or wipes.
+  hides or wipes. The feature turns on only when the rehearsal is finished (`Rehearsal`, in `:app`), so nothing
+  that turning it on does (telemetry, clones, the offer to delete outside projects) happens before. A user who
+  leaves the rehearsal finds the switch off, and Settings says why; one whose app is killed there finds it off.
 
 ## Launcher shortcuts (ADFA-7375)
 
@@ -481,6 +490,9 @@ Settings text (`ScreenReaderWarning`). Hover events are not read for a circle.
 A wipe circle on a floating window has only to start on its content: Android sends that finger's whole
 stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it
 moves the window instead.
+
+A phone setting for three-finger gestures turned on after Instant Hide can still take the exit gesture from the
+game. Turning that setting off again gives the gesture back.
 
 The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
 Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and

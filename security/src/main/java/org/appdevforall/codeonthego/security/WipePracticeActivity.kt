@@ -23,7 +23,8 @@ import androidx.appcompat.app.AppCompatActivity
 
 /**
  * Full-screen host for the safe Instant Wipe gesture rehearsal (ADFA-6510). Shows a
- * [WipePracticeOverlayView] and finishes once the circle is recognised (or on back). It is
+ * [WipePracticeOverlayView] and finishes once the circle is recognised, with RESULT_OK, or on back, with
+ * RESULT_CANCELED: Settings turns the feature on only for the first. It is
  * [InstantHide.GesturesExempt], so the real wipe trigger does not fire here and a practice gesture
  * cannot destroy anything.
  */
@@ -38,6 +39,6 @@ class WipePracticeActivity :
 					ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 			}
 		setContentView(overlay)
-		overlay.startPractice { finish() }
+		overlay.startPractice(onRecognized = { setResult(RESULT_OK) }) { finish() }
 	}
 }

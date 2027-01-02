@@ -60,6 +60,7 @@ class HidePracticeOverlayView
 			private const val PADDING_BOTTOM_DP = 24
 		}
 
+		private var onRecognized: () -> Unit = {}
 		private var onGestureSuccess: (() -> Unit)? = null
 		private var completed = false
 		private var exitStep = false
@@ -125,8 +126,15 @@ class HidePracticeOverlayView
 			)
 		}
 
-		/** Resets to step one and arms the detectors; [onSuccess] fires once, after the final fade. */
-		fun startPractice(onSuccess: () -> Unit) {
+		/**
+		 * Resets to step one and arms the detectors. [onRecognized] fires once both gestures are made, and
+		 * [onSuccess] after the final fade.
+		 */
+		fun startPractice(
+			onRecognized: () -> Unit = {},
+			onSuccess: () -> Unit,
+		) {
+			this.onRecognized = onRecognized
 			onGestureSuccess = onSuccess
 			completed = false
 			exitStep = false
@@ -187,6 +195,7 @@ class HidePracticeOverlayView
 
 		private fun onSuccess() {
 			completed = true
+			onRecognized()
 			activeTouchPointers.clear()
 			invalidate()
 			feedback.visibility = VISIBLE

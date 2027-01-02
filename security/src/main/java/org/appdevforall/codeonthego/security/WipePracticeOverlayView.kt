@@ -58,6 +58,7 @@ class WipePracticeOverlayView
 			private const val PADDING_BOTTOM_DP = 24
 		}
 
+		private var onRecognized: () -> Unit = {}
 		private var onGestureSuccess: (() -> Unit)? = null
 		private var completed = false
 		private val strokePath = Path()
@@ -121,8 +122,15 @@ class WipePracticeOverlayView
 			)
 		}
 
-		/** Resets the overlay and arms the practice detector; [onSuccess] fires once, after the fade. */
-		fun startPractice(onSuccess: () -> Unit) {
+		/**
+		 * Resets the overlay and arms the practice detector. [onRecognized] fires once the circle is made, and
+		 * [onSuccess] after the fade.
+		 */
+		fun startPractice(
+			onRecognized: () -> Unit = {},
+			onSuccess: () -> Unit,
+		) {
+			this.onRecognized = onRecognized
 			onGestureSuccess = onSuccess
 			completed = false
 			feedback.visibility = GONE
@@ -159,6 +167,7 @@ class WipePracticeOverlayView
 
 		private fun handleSuccess() {
 			completed = true
+			onRecognized()
 			strokePath.reset()
 			invalidate()
 			feedback.visibility = VISIBLE

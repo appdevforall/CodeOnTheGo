@@ -87,6 +87,8 @@ class PeerCursorWindow(
 
 	init {
 		popup.isClippingEnabled = false
+		// The badge does nothing on a tap, and Instant Hide and Instant Wipe do not see touches on a popup.
+		popup.isTouchable = false
 		setContentView(label)
 	}
 

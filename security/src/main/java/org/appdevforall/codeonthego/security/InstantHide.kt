@@ -211,14 +211,15 @@ object InstantHide {
 
 	/**
 	 * Android 9 closes a dialog as the first finger lands outside it, before a three-finger tap's other
-	 * fingers do. While armed, that touch waits for the last finger to lift, when Android 10+ closes one.
+	 * fingers do, or a wipe circle's stroke. While either feature is armed, that touch waits for the last
+	 * finger to lift, when Android 10+ closes one.
 	 */
 	private fun closesTooSoon(
 		dialogView: View,
 		down: MotionEvent,
 	): Boolean =
 		Build.VERSION.SDK_INT == Build.VERSION_CODES.P &&
-			state.armed &&
+			(armed || wipeArmed) &&
 			!(down.x >= 0 && down.x < dialogView.width && down.y >= 0 && down.y < dialogView.height)
 
 	private fun noteFingers(event: MotionEvent) {

@@ -25,7 +25,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.view.OneShotPreDrawListener;
 import io.github.rosemoe.sora.event.SelectionChangeEvent;
-import io.github.rosemoe.sora.widget.base.EditorPopupWindow;
 import java.util.ArrayList;
 import java.util.List;
 import org.appdevforall.codeonthego.lsp.models.SignatureHelp;
@@ -35,7 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * An {@link EditorPopupWindow} used to show signature help.
+ * The box used to show signature help.
  *
  * @author Akash Yadav
  */

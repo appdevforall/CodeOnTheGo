@@ -3,11 +3,19 @@ package org.appdevforall.codeonthego.preferences
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.os.Bundle
 import android.os.Looper
+import android.os.Parcel
+import android.text.Spanned
+import android.text.style.BulletSpan
+import android.text.style.StyleSpan
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
@@ -15,6 +23,7 @@ import androidx.preference.SwitchPreference
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.junit.After
 import org.junit.Before
@@ -34,9 +43,11 @@ import com.google.android.material.R as MaterialR
 class SecuritySwitchesTest {
 	open class TestApp : BaseApplication()
 
-	// An activity's, as in Settings: turning a switch on starts its practice screen.
-	private val context: Context =
-		ContextThemeWrapper(Robolectric.buildActivity(Activity::class.java).setup().get(), MaterialR.style.Theme_Material3_DayNight)
+	// An activity's, as in Settings: turning a switch on starts its rehearsal.
+	private val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+	private val context: Context = themed(screen)
+
+	private fun themed(activity: Activity) = ContextThemeWrapper(activity, MaterialR.style.Theme_Material3_DayNight)
 
 	private val touchscreen = shadowOf(context.packageManager)
 
@@ -46,6 +57,21 @@ class SecuritySwitchesTest {
 
 	private fun startedPractice(): Boolean =
 		shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity?.component?.className == HidePracticeActivity::class.java.name
+
+	/** Ends the rehearsal that [screen] started, with [result]. */
+	private fun endRehearsal(result: Int) {
+		val started = shadowOf(screen).nextStartedActivityForResult
+		shadowOf(screen).receiveResult(started.intent, result, null)
+		shadowOf(Looper.getMainLooper()).idle()
+	}
+
+	private fun dialogText(id: Int): String? =
+		ShadowDialog
+			.getLatestDialog()
+			?.takeIf { it.isShowing }
+			?.findViewById<TextView>(id)
+			?.text
+			?.toString()
 
 	/** Presses [switch] to turn it on; false if it refused. */
 	private fun turnOn(switch: Preference): Boolean {
@@ -76,19 +102,113 @@ class SecuritySwitchesTest {
 	}
 
 	@Test
-	fun `with no screen reader, a multi-touch screen turns Instant Hide on without a question`() {
+	fun `Instant Hide turns on only once its rehearsal is finished`() {
 		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
 		screenReader(false)
+		val switch = InstantHide().onCreateView(context) as SwitchPreference
 
-		assertThat(turnOn(InstantHide().onCreateView(context))).isTrue()
+		assertThat(turnOn(switch)).isFalse()
+		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+		assertThat(startedPractice()).isTrue()
+
+		endRehearsal(Activity.RESULT_OK)
 
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
+		assertThat(switch.isChecked).isTrue()
 		assertThat(ShadowDialog.getLatestDialog()).isNull()
-		assertThat(startedPractice()).isTrue()
+	}
+
+	// As on a phone that keeps three-finger gestures for itself: the rehearsal can only be left with Back.
+	@Test
+	fun `leaving the rehearsal unfinished keeps Instant Hide off, and says so`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val switch = InstantHide().onCreateView(context) as SwitchPreference
+		turnOn(switch)
+
+		endRehearsal(Activity.RESULT_CANCELED)
+
+		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+		assertThat(switch.isChecked).isFalse()
+		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.instant_hide_unfinished_message))
 	}
 
 	@Test
-	fun `with a screen reader on, Instant Hide turns on only once the user confirms the warning`() {
+	fun `leaving the rehearsal does not say Instant Hide is off once another Settings window turned it on`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val switch = InstantHide().onCreateView(context) as SwitchPreference
+		turnOn(switch)
+		SecurityPreferences.instantHideEnabled = true
+
+		endRehearsal(Activity.RESULT_CANCELED)
+
+		assertThat(ShadowDialog.getLatestDialog()).isNull()
+		assertThat(switch.isChecked).isTrue()
+	}
+
+	// Leaving the second one would say that Instant Hide is off, though finishing the first turned it on.
+	@Test
+	fun `a second quick tap does not open a second rehearsal, and a tap after the first ends does`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val switch = InstantHide().onCreateView(context)
+		turnOn(switch)
+		turnOn(switch)
+
+		endRehearsal(Activity.RESULT_CANCELED)
+		assertThat(shadowOf(screen).nextStartedActivityForResult).isNull()
+
+		turnOn(switch)
+		assertThat(shadowOf(screen).nextStartedActivityForResult).isNotNull()
+	}
+
+	// The app keeps one set of rows, which outlives a Settings screen and is shared by two of them.
+	@Test
+	fun `a switch's rehearsal answers to its own screen, not to one built later from the same rows`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val row = InstantHide()
+		val switch = row.onCreateView(context) as SwitchPreference
+		val later = row.onCreateView(themed(Robolectric.buildActivity(ComponentActivity::class.java).setup().get())) as SwitchPreference
+
+		turnOn(switch)
+		endRehearsal(Activity.RESULT_OK)
+
+		assertThat(switch.isChecked).isTrue()
+		assertThat(later.isChecked).isFalse()
+	}
+
+	@Test
+	fun `a Security page restored after the app was killed has each row once`() {
+		val parcel = Parcel.obtain()
+		parcel.writeParcelable(SecurityPreferencesScreen(), 0)
+		parcel.setDataPosition(0)
+		@Suppress("DEPRECATION")
+		val restored = parcel.readParcelable<SecurityPreferencesScreen>(javaClass.classLoader)!!
+		parcel.recycle()
+
+		assertThat(rowKeys(restored)).isEqualTo(rowKeys(SecurityPreferencesScreen()))
+	}
+
+	private fun rowKeys(group: IPreferenceGroup): List<String> =
+		group.children.flatMap { listOf(it.key) + ((it as? IPreferenceGroup)?.let(::rowKeys) ?: emptyList()) }
+
+	@Test
+	fun `a rehearsal finished after Settings was recreated turns the new screen's switch on`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		turnOn(InstantHide().onCreateView(context))
+		val request = shadowOf(screen).nextStartedActivityForResult.requestCode
+		val saved = Bundle().also(screen.activityResultRegistry::onSaveInstanceState)
+
+		val recreated = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+		recreated.activityResultRegistry.onRestoreInstanceState(saved)
+		recreated.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, null)
+		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+		val switch = InstantHide().onCreateView(themed(recreated)) as SwitchPreference
+
+		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
+		assertThat(switch.isChecked).isTrue()
+	}
+
+	@Test
+	fun `with a screen reader on, the rehearsal starts only once the user confirms the warning`() {
 		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
 		screenReader(true)
 		val switch = InstantHide().onCreateView(context) as SwitchPreference
@@ -99,10 +219,13 @@ class SecuritySwitchesTest {
 
 		(ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
 		shadowOf(Looper.getMainLooper()).idle()
+		assertThat(startedPractice()).isTrue()
+		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+
+		endRehearsal(Activity.RESULT_OK)
 
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(switch.isChecked).isTrue()
-		assertThat(startedPractice()).isTrue()
 	}
 
 	@Test
@@ -111,13 +234,51 @@ class SecuritySwitchesTest {
 	@Test
 	fun `the stopped app notice shows all of its summary`() = checkWholeSummary(StoppedAppNotice())
 
-	// At font scale 2.0 the summary uses 9 of the standard row's 10 lines on a 412 dp phone, and a
-	// narrower phone needs more; the last sentence, on unsaved changes, is the one that would go.
 	@Test
 	fun `the Instant Hide switch shows all of its summary`() = checkWholeSummary(InstantHide())
 
 	@Test
 	fun `the Instant Wipe switch shows all of its summary`() = checkWholeSummary(InstantWipe())
+
+	@Test
+	fun `the Instant Hide switch shows its triggers as bullets and its warning in italics`() {
+		val text = shownSummary(InstantHide()).text as Spanned
+
+		val bullets = text.getSpans(0, text.length, BulletSpan::class.java)
+		assertThat(bullets.map { text.substring(text.getSpanStart(it), text.getSpanEnd(it)) })
+			.containsExactly("a three-finger tap in the app", "turn the screen off", "turn the phone face down")
+			.inOrder()
+		val styled = text.getSpans(0, text.length, StyleSpan::class.java).single()
+		assertThat(styled.style).isEqualTo(Typeface.ITALIC)
+		assertThat(text.substring(text.getSpanStart(styled), text.getSpanEnd(styled))).isEqualTo("unsaved changes will be lost")
+	}
+
+	@Test
+	fun `with an accessibility service on, a tap keeps the styles of the Instant Hide summary`() = checkStylesAfterTap(InstantHide())
+
+	@Test
+	fun `with an accessibility service on, a tap keeps the styles of the Instant Wipe summary`() = checkStylesAfterTap(InstantWipe())
+
+	private fun checkStylesAfterTap(row: IPreference) {
+		shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+		val view = shownRow(row)
+		val summary = view.findViewById<TextView>(android.R.id.summary)
+		val before = summary.text.toString()
+
+		assertThat(view.performClick()).isTrue()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(summary.text.toString()).isEqualTo(before)
+		assertThat((summary.text as Spanned).getSpans(0, summary.length(), StyleSpan::class.java)).isNotEmpty()
+	}
+
+	private fun shownRow(row: IPreference): View {
+		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)
+		row.onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
+		return view
+	}
+
+	private fun shownSummary(row: IPreference): TextView = shownRow(row).findViewById(android.R.id.summary)
 
 	private fun checkWholeSummary(row: IPreference) {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)

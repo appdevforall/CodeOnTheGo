@@ -1,22 +1,32 @@
 package org.appdevforall.codeonthego.preferences
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Looper
+import android.text.Spanned
+import android.text.style.StyleSpan
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.projects.IProjectManager
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.WiperLink
 import org.appdevforall.codeonthego.utils.Environment
@@ -76,13 +86,31 @@ class InstantWipeArmingTest {
 		DisguiseLink.update(ApplicationProvider.getApplicationContext())
 	}
 
-	private fun arm(): Screen {
+	private fun arm(rehearsal: Int = Activity.RESULT_OK): Screen {
 		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
 		InstantWipe().onCreateView(screen).callChangeListener(true)
-		val warning = awaitDialog(null)
+		confirm(awaitDialog(null))
+		endRehearsal(screen, rehearsal)
+		return screen
+	}
+
+	private fun confirm(warning: Dialog) {
 		(warning as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
 		shadowOf(Looper.getMainLooper()).idle()
-		return screen
+	}
+
+	/** Ends the rehearsal that [screen] started, with [result]. */
+	private fun endRehearsal(
+		screen: Screen,
+		result: Int,
+	) {
+		shadowOf(screen).receiveResult(shadowOf(screen).nextStartedActivityForResult.intent, result, null)
+		shadowOf(Looper.getMainLooper()).idle()
+	}
+
+	private fun turnHideOn(screen: Screen) {
+		InstantHide().onCreateView(screen).callChangeListener(true)
+		endRehearsal(screen, Activity.RESULT_OK)
 	}
 
 	private fun armingWarning(screenReader: Boolean): Dialog {
@@ -97,15 +125,75 @@ class InstantWipeArmingTest {
 	}
 
 	@Test
-	fun `with a screen reader on, the one warning before Instant Wipe turns on says the circle may not work`() {
+	fun `with a screen reader on, the one warning before Instant Wipe turns on says a screen reader may take the circle`() {
 		val warning = armingWarning(screenReader = true)
 
-		assertThat(warning.message()).contains("the circle may not work")
+		assertThat(warning.message()).contains("may intercept the three-finger tap gesture and the circle")
 		assertThat(warning.message()).contains("There is no confirmation and no undo")
+	}
 
-		(warning as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-		shadowOf(Looper.getMainLooper()).idle()
+	@Test
+	fun `Instant Wipe turns on only once its rehearsal is finished`() {
+		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+		val switch = InstantWipe().onCreateView(screen) as androidx.preference.SwitchPreference
+		switch.callChangeListener(true)
+		confirm(awaitDialog(null))
+		assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+
+		endRehearsal(screen, Activity.RESULT_OK)
+
 		assertThat(SecurityPreferences.instantWipeEnabled).isTrue()
+		assertThat(switch.isChecked).isTrue()
+	}
+
+	@Test
+	fun `a project that a wipe would leave, opened during the rehearsal, keeps Instant Wipe off`() {
+		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+		val switch = InstantWipe().onCreateView(screen) as androidx.preference.SwitchPreference
+		switch.callChangeListener(true)
+		confirm(awaitDialog(null))
+		val manager = mockk<IProjectManager>(relaxed = true)
+		every { manager.projectDirPath } returns "/sdcard/Work/App"
+		mockkObject(IProjectManager.Companion)
+		every { IProjectManager.getInstance() } returns manager
+		try {
+			endRehearsal(screen, Activity.RESULT_OK)
+
+			assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+			assertThat(switch.isChecked).isFalse()
+			assertThat(WiperLink.bound).isFalse()
+			val said = arrayListOf<View>()
+			val message = screen.getString(R.string.instant_wipe_close_project_first, "App", Environment.PROJECTS_DIR.name)
+			screen.window.decorView.findViewsWithText(said, message, View.FIND_VIEWS_WITH_TEXT)
+			assertThat(said).isNotEmpty()
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+	}
+
+	@Test
+	fun `leaving the rehearsal unfinished keeps Instant Wipe off, says so, and touches nothing`() {
+		val clone = RunningClones.start("https://example.com/secret.git", tmp.newFolder("Work"), allowed = { true })
+		try {
+			val screen = arm(rehearsal = Activity.RESULT_CANCELED)
+
+			assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+			assertThat(awaitDialog(null).message()).isEqualTo(screen.getString(R.string.instant_wipe_unfinished_message))
+			assertThat(clone.stopped).isFalse()
+			assertThat(WiperLink.bound).isFalse()
+			assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+		} finally {
+			RunningClones.end(clone)
+		}
+	}
+
+	@Test
+	fun `the warning before Instant Wipe turns on keeps its bold and italics beside a screen reader's text`() {
+		val message = armingWarning(screenReader = true).findViewById<TextView>(android.R.id.message)!!.text as Spanned
+
+		val styled = message.getSpans(0, message.length, StyleSpan::class.java)
+		assertThat(styled.map { message.substring(message.getSpanStart(it), message.getSpanEnd(it)) })
+			.containsAtLeast("immediately", "There is no confirmation and no undo.", "Code on the Go")
 	}
 
 	@Test
@@ -183,14 +271,14 @@ class InstantWipeArmingTest {
 		shadowOf(ApplicationProvider.getApplicationContext<android.content.Context>().packageManager)
 			.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
 		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
-		InstantHide().onCreateView(screen).callChangeListener(true)
+		turnHideOn(screen)
 		assertThat(DisguiseLink.bound).isTrue()
 		InstantHide().onCreateView(screen).callChangeListener(false)
 		assertThat(DisguiseLink.bound).isFalse()
 
 		arm()
 		assertThat(DisguiseLink.bound).isTrue()
-		InstantHide().onCreateView(screen).callChangeListener(true)
+		turnHideOn(screen)
 		InstantHide().onCreateView(screen).callChangeListener(false)
 		assertThat(DisguiseLink.bound).isTrue()
 

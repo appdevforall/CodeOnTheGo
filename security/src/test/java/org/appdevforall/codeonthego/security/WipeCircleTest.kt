@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
 import curtains.Curtains
@@ -90,13 +92,19 @@ class WipeCircleTest {
 		GestureDetectorHelper.threeFingersSeen = false
 	}
 
-	/** Draws a full circle, most of the screen wide, touch by touch; returns how many touches it took. */
-	private fun circle(send: (MotionEvent) -> Unit): Int {
+	/**
+	 * Draws a full circle, most of the screen wide, touch by touch, [shiftX] to the side; returns how many
+	 * touches it took.
+	 */
+	private fun circle(
+		shiftX: Float = 0f,
+		send: (MotionEvent) -> Unit,
+	): Int {
 		val center = app.resources.displayMetrics.widthPixels / 2f
 		val points =
 			(0..STEPS).map { i ->
 				val angle = 2 * PI * i / STEPS
-				center + 0.9f * center * cos(angle).toFloat() to center + 0.9f * center * sin(angle).toFloat()
+				shiftX + center + 0.9f * center * cos(angle).toFloat() to center + 0.9f * center * sin(angle).toFloat()
 			}
 		send(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(points.first())))
 		for (i in 1..STEPS) send(event(MotionEvent.ACTION_MOVE, 0, i * 20L, listOf(points[i])))
@@ -134,15 +142,48 @@ class WipeCircleTest {
 	fun `a circle on a dialog wipes once, and the dialog gets each touch once`() {
 		val screen = Robolectric.buildActivity(CountingActivity::class.java).setup().get()
 		val dialog = CountingDialog(screen).apply { show() }
+		// As large as the screen, so the circle starts on the dialog: on Android 9, this test's default, a
+		// touch that starts outside one is held until the finger lifts.
+		dialog.window!!.setLayout(MATCH_PARENT, MATCH_PARENT)
 		// Robolectric gives each test its own WindowManagerGlobal, so Curtains sees no new window; report it.
 		Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(dialog.window!!.decorView, true) }
 		shadowOf(Looper.getMainLooper()).idle()
 
-		val sent = circle { dialog.window!!.callback.dispatchTouchEvent(it) }
+		var startedInside = false
+		val sent =
+			circle {
+				if (it.actionMasked == MotionEvent.ACTION_DOWN) {
+					val view = dialog.window!!.decorView
+					startedInside = it.x < view.width && it.y < view.height
+				}
+				dialog.window!!.callback.dispatchTouchEvent(it)
+			}
+		assertThat(startedInside).isTrue()
 
 		assertThat(app.triggers).isEqualTo(1)
 		assertThat(app.from).isSameInstanceAs(screen)
 		assertThat(dialog.touches).isEqualTo(sent)
+	}
+
+	// Android 9 closes a dialog as a finger lands outside it, and a closed dialog gets no more touches on a
+	// device, so the circle could not complete.
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a circle that starts outside a dialog finds it open to the end, and wipes once`() {
+		val screen = Robolectric.buildActivity(CountingActivity::class.java).setup().get()
+		val dialog = Dialog(screen).apply { show() }
+		Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(dialog.window!!.decorView, true) }
+		shadowOf(Looper.getMainLooper()).idle()
+		val callback = dialog.window!!.callback
+		var closedEarly = false
+
+		circle(shiftX = -5_000f) {
+			callback.dispatchTouchEvent(it)
+			if (it.actionMasked != MotionEvent.ACTION_UP && !dialog.isShowing) closedEarly = true
+		}
+
+		assertThat(closedEarly).isFalse()
+		assertThat(app.triggers).isEqualTo(1)
 	}
 
 	@Test
