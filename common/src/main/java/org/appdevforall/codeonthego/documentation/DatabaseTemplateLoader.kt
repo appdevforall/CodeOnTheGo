@@ -46,15 +46,23 @@ import java.io.StringReader
  * resolution rather than captured, because the source swaps the handle when a newer database
  * appears; callers resolve under the read lock that a swap excludes, so the handle cannot change
  * mid-render.
- * @param decode Turns a row's stored bytes, read from the given database, into the template's
- * UTF-8 text.
+ * @param state The database's state, taken before a template's row is read and again after it is
+ * decoded. A template whose state moved in between fails rather than reaching the engine, which
+ * caches it by name: its row and its decode may belong to different files. So does one whose
+ * decode failed while the state moved, as the change, not a broken template. The content source
+ * passes the file's length and modification time, which an installer's rewrite in place moves, and
+ * reads the page again on this failure.
+ * @param decode Turns a row's stored bytes, read from the given database in the given state, into
+ * the template's UTF-8 text.
  */
-internal class DatabaseTemplateLoader(
+internal class DatabaseTemplateLoader<S : Any>(
 	private val database: () -> SQLiteDatabase?,
-	private val decode: (SQLiteDatabase, ByteArray) -> ByteArray,
+	private val state: () -> S,
+	private val decode: (SQLiteDatabase, ByteArray, S) -> ByteArray,
 ) : Loader<String> {
 	override fun getReader(name: String): Reader {
 		val database = database() ?: throw LoaderException(null, "No documentation database is open, for template '$name'")
+		val before = state()
 
 		// Every failure leaves here as a LoaderException, including the ones SQLite raises. Pebble
 		// does not wrap what a loader throws -- getTemplate has no catch around its cache's
@@ -96,13 +104,33 @@ internal class DatabaseTemplateLoader(
 		// with the database, which the exception's message leaves out: it reaches HTTP responses.
 		val text =
 			try {
-				decode(database, body)
+				decode(database, body, before)
 			} catch (e: Exception) {
+				// The new file's template decoded with the old file's dictionary, not a broken one.
+				checkUnchanged(name, before, e)
 				log.error("Template '{}' in '{}' does not decode; the page using it fails", name, database.path, e)
 				throw LoaderException(e, "Cannot decode template '$name'")
 			}
+		checkUnchanged(name, before)
 
 		return StringReader(text.toString(Charsets.UTF_8))
+	}
+
+	/**
+	 * Fails the load when the file has left state [before]. The cause lets the content source tell
+	 * this apart from a broken template and read the page again.
+	 *
+	 * @param cause The failure the load ended in, when it did, which the change may explain.
+	 */
+	private fun checkUnchanged(
+		name: String,
+		before: S,
+		cause: Throwable? = null,
+	) {
+		if (state() != before) {
+			val message = "The documentation database changed while template '$name' was read"
+			throw LoaderException(DocumentationDatabaseChangedException(message, cause), message)
+		}
 	}
 
 	override fun resourceExists(name: String): Boolean {

@@ -558,6 +558,7 @@ val androidSQLiteAllowedFiles =
 		// documentation.db and its readers move in a later ADFA-7451 pull request; WebServer.kt also
 		// reads RecentProject_database, which moves in the last one.
 		"app/src/main/java/org/appdevforall/codeonthego/localWebServer/WebServer.kt",
+		"common/src/main/java/org/appdevforall/codeonthego/documentation/ContentBlocks.kt",
 		"common/src/main/java/org/appdevforall/codeonthego/documentation/DatabaseTemplateLoader.kt",
 		"common/src/main/java/org/appdevforall/codeonthego/documentation/DocumentationContentSource.kt",
 		"common/src/main/java/org/appdevforall/codeonthego/utils/DatabaseVersionResolver.kt",
