@@ -180,6 +180,25 @@ class EditorBottomSheet
 		val visibleCollapsedHeight: Int
 			get() = visibleCollapsedHeightPx(behavior.peekHeight, paddingTop)
 
+		/** How many pixels of [view], which is drawn at [scale], are behind the sheet while it is open. */
+		fun heightInFrontOf(
+			view: View,
+			scale: Float,
+		): Int {
+			val isClosed = behavior.state == BottomSheetBehavior.STATE_COLLAPSED || behavior.state == BottomSheetBehavior.STATE_HIDDEN
+			// A floating tab is in another window.
+			if (isClosed || view.rootView !== rootView) return 0
+
+			return heightBehindSheetPx(
+				viewTop = view.topInWindow(),
+				viewHeight = view.height,
+				scale = scale,
+				sheetTop = binding.root.topInWindow(),
+			)
+		}
+
+		private fun View.topInWindow(): Int = IntArray(2).also(::getLocationInWindow)[1]
+
 		/** Invoked when [visibleCollapsedHeight] changes due to peek height, font scale, search mode, or top inset updates. */
 		var onVisiblePeekHeightChanged: ((Int) -> Unit)? = null
 			set(value) {
@@ -1020,6 +1039,20 @@ internal fun visibleCollapsedHeightPx(
 	peekHeight: Int,
 	topPadding: Int,
 ): Int = (peekHeight - topPadding).coerceAtLeast(0)
+
+/**
+ * How many of a view's own pixels are behind the sheet, at the view's bottom.
+ *
+ * @param viewTop the view's top in the window, where the view is drawn at [scale].
+ * @param viewHeight the view's height before scaling.
+ * @param sheetTop the top of the sheet's visible part in the window.
+ */
+internal fun heightBehindSheetPx(
+	viewTop: Int,
+	viewHeight: Int,
+	scale: Float,
+	sheetTop: Int,
+): Int = (viewHeight - (sheetTop - viewTop) / scale).roundToInt().coerceIn(0, viewHeight)
 
 /** How far the header has collapsed: 0 with the sheet at its peek, 1 from the half-expanded position up. */
 internal fun headerCollapseFraction(

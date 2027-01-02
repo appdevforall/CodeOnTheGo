@@ -176,6 +176,7 @@ class CodeEditorView(
 			dividerWidth = context.dpToPx(2f).toFloat()
 			colorScheme = SchemeAndroidIDE.newInstance(context)
 			lineSeparator = LineSeparator.LF
+			coveredHeight = { (this@CodeEditorView.context as? BaseEditorActivity)?.heightBehindBottomSheet(this) ?: 0 }
 
 			props.apply {
 				autoCompletionOnComposing = true
@@ -300,6 +301,12 @@ class CodeEditorView(
 		(editor?.editorLanguage as? IDELanguage?)?.apply {
 			unhighlightLines()
 		}
+	}
+
+	/** Scrolls the line where the debugged app stopped above the bottom panel, which has just opened. */
+	fun uncoverStoppedLine() {
+		val (path, line) = debugClient.breakpoints.highlightedLocation ?: return
+		if (path == file?.canonicalPath) editor?.uncoverLine(line)
 	}
 
 	private fun resetBreakpointsInFile(file: File) {
@@ -532,10 +539,11 @@ class CodeEditorView(
 			markUnmodified()
 			postRead(file)
 
+			// First, because the scroll to the selection depends on the height of a row.
+			configureEditorIfNeeded()
+
 			ideEditor.validateRange(selection)
 			ideEditor.setSelection(selection)
-
-			configureEditorIfNeeded()
 		}
 	}
 
