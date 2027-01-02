@@ -57,6 +57,8 @@ class LiveReloadExecutorImpl(
 	private val proxyClassesDir: File? = null,
 	/** The proxy app build's transformed manifest; relinks link against it when present. */
 	private val proxyAppManifest: File? = null,
+	/** The variant's namespace, which relinks pass on so the daemon generates R in it. */
+	private val proxyAppNamespace: String? = null,
 	/** Restart-vs-recreate decision. Null, for a session without one, always hot-swaps. */
 	private val deployPolicy: DeployPolicy? = null,
 	/** The installed proxy app's applicationId; restart relaunch target. */
@@ -287,10 +289,10 @@ class LiveReloadExecutorImpl(
 					// every asset under the roots instead: a fresh generation with no assets
 					// looks live but is missing everything the runtime never had, which a
 					// later, unrelated build would then appear to have "fixed" by accident.
-					val dex = compileAndDex(ChangedFiles.Unknown, timeline)
-					if (dex is Step.Fail) return dex.outcome
 					val arsc = relink(timeline)
 					if (arsc is Step.Fail) return arsc.outcome
+					val dex = compileAndDex(ChangedFiles.Unknown, timeline)
+					if (dex is Step.Fail) return dex.outcome
 					payloadDeployer
 						.deploy(
 							(dex as Step.Ok).decision,
@@ -340,10 +342,12 @@ class LiveReloadExecutorImpl(
 			}
 
 			BuildRoute.CodeAndResources -> {
-				val dex = compileAndDex(request.changes, timeline)
-				if (dex is Step.Fail) return dex.outcome
+				// Relink first: it regenerates the R the compile reads, so code can use a
+				// resource the same save added.
 				val arsc = relink(timeline)
 				if (arsc is Step.Fail) return arsc.outcome
+				val dex = compileAndDex(request.changes, timeline)
+				if (dex is Step.Fail) return dex.outcome
 				payloadDeployer
 					.deploy(
 						(dex as Step.Ok).decision,
@@ -507,6 +511,7 @@ class LiveReloadExecutorImpl(
 					manifest = proxyAppManifest ?: layout.manifest(),
 					stableIdsFile = layout.stableIdsFile(),
 					libraryResources = layout.libraryResourceFlats(),
+					namespace = proxyAppNamespace,
 				),
 			)
 		timeline.recordRelinkRpc(clock() - startedAt)

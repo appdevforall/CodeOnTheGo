@@ -93,6 +93,12 @@ data class ProxyAppInfo(
 	 * is what the daemon assumed unconditionally before the field existed.
 	 */
 	val minApi: Int = ConfigureRequest.DEFAULT_MIN_API,
+	/**
+	 * The variant's namespace (`setup.json` `namespace`), the package code imports R from. The
+	 * daemon generates R there on each relink so a compile can read a resource added mid-session.
+	 * Null on an older setup.json; relinks then generate no R.
+	 */
+	val namespace: String? = null,
 ) {
 	/** True when [schema] is at least [COMPONENT_SCHEMA_VERSION]. */
 	val supportsComponentInfo: Boolean
@@ -193,6 +199,7 @@ data class ProxyAppInfo(
 						.get("minApi")
 						?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
 						?.asInt ?: ConfigureRequest.DEFAULT_MIN_API,
+				namespace = obj.firstString("namespace"),
 			)
 		}
 

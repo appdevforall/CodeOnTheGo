@@ -191,6 +191,7 @@ internal class LiveSessionFactory(
 				workDir = scratch.workDirFor(layout.projectRoot),
 				proxyClassesDir = proxyApp.proxyClassesDir,
 				proxyAppManifest = proxyApp.transformedManifest,
+				proxyAppNamespace = proxyApp.namespace,
 				deployPolicy =
 					DeployPolicy(
 						components = proxyApp.components,

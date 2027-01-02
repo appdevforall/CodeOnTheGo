@@ -101,16 +101,17 @@ sequenceDiagram
     alt live-reload route (CodeOnly / ResourcesOnly / CodeAndResources / AssetsOnly)
         C-->>O: BuildRoute (live-reload)
         O->>S: BuildStarted, executor.execute(request)
+        opt resources changed
+            S->>D: relink(resDirs, manifest, --stable-ids, namespace)
+            Note over D: Aapt2Link, then RClassGenerator<br/>regenerates the R the compile reads
+            D-->>S: relinked resource apk
+        end
         S->>D: compile(allSources, changed, removed)
         Note over D: IncrementalCompiler (Kotlin BTA),<br/>then JavaCompileStep (javac)
         D-->>S: classesDir + classesChanged
         S->>D: dex(classesDirs)
         Note over D: FinalStripper -> DexTool (d8)
         D-->>S: classes.dex
-        opt resources changed
-            S->>D: relink(resDirs, manifest, --stable-ids)
-            D-->>S: relinked resource apk
-        end
         Note over S: GenerationTracker.next() -> gen N<br/>(allocated ONLY after compile+dex succeed)
         Note over S: DeployPolicy.decide()<br/>keys on the app's declared components,<br/>not on what this build recompiled<br/>-> Recreate (hot swap)
         S->>Ch: deploy(gen N, dex, arsc?, assets?, meta)
@@ -634,6 +635,8 @@ The compile chain:
 - [KotlincDiagnosticsParser](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/compile/KotlincDiagnosticsParser.kt) parses rendered kotlinc text leniently; anything unrecognized degrades to a location-less diagnostic rather than being dropped. javac needs no parsing - its structured diagnostics map onto the protocol shape directly.
 
 Resources are relinked by [Aapt2Link](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/res/Aapt2Link.kt), which recompiles and relinks everything on every call. Its KDoc is the reference; the three rules that make a partial relink safe are `--stable-ids` (mandatory - without it a missing resource type shifts every later type's id and the manifest's numeric `android:icon` resolves wrong), carrying **both** of AGP's library-resource mechanisms, and passing the fresh project resources as the last `-R` argument.
+
+A relink that names the variant's namespace also regenerates `R`. The running app reads ids from its own APK's `R` (AGP builds with non-final ids), which lacks anything added mid-session, so code can only use a new resource through a constant inlined at compile time. [RClassGenerator](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/res/RClassGenerator.kt) writes `R` classes from aapt2's `--output-text-symbols` table into a directory first on the compile classpath, which is why the executor relinks before it compiles. Only a symbol the proxy build's `R` lacks gets a `static final` id; one the build's `R` declares keeps that `R`'s modifiers, so Quick Build rejects a `const val` or `case` on a non-final id just as the Gradle build does. A symbol only a library's `R` declares is left out, since under `nonTransitiveRClass` the Gradle build rejects it on the app's `R`. The proxy build's `stableIds.txt` and `R` are copied at the first relink against that build and read from the copies after, because the deferred `generateSources` rewrites both in place. Each regeneration is written beside the directory and swapped in by rename, so a daemon killed mid-write never leaves a partial `R`. Inlined ids must never move or be reused, so each relink's `--emit-ids` output is merged into the next relink's `--stable-ids` (the proxy build's ids win); aapt2 emits every stable id it was given, even for a deleted resource, so the set only grows. A link writes its ids beside the carried ones and replaces them only once it succeeds. `configure` drops the generated `R`, those ids and the copies, failing if it cannot, since a new proxy build may assign different ids, except on a daemon respawn, which runs against the same proxy build, keeps all three, and finishes any swap the dead daemon was killed in. The compiler leaves the generated `R` out of its classpath fingerprint, so that respawn also keeps the incremental caches.
 
 ### Shrinking the daemon: what works, and what breaks it
 
