@@ -4,7 +4,8 @@ import android.app.Activity
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import com.itsaky.androidide.buildinfo.BuildInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -46,6 +47,9 @@ class DebuggerService : Service() {
 
 	internal var targetPackage: String? = null
 
+	@Volatile
+	private var isAttached = false
+
 	internal val hasOverlayManager: Boolean
 		get() = overlayManager != null
 
@@ -67,37 +71,14 @@ class DebuggerService : Service() {
 		this.actionsList.forEach(actionsRegistry::registerAction)
 
 		serviceScope.launch {
-			ForegroundAppReceiver.foregroundAppState
-				.combine(
-					IDEApplication.instance.foregroundActivityState,
-				) { foregroundAppState, ourForegroundActivity -> foregroundAppState to ourForegroundActivity }
-				.collectLatest { (foregroundAppState, ourForegroundActivity) ->
+			IDEApplication.instance.foregroundActivityState
+				.combine(ProcessLifecycleOwner.get().lifecycle.currentStateFlow) { activity, process ->
+					activity to process.isAtLeast(Lifecycle.State.STARTED)
+				}.collectLatest { (ourForegroundActivity, cogoInFront) ->
 					withContext(Dispatchers.Main) {
-						onForegroundAppChanged(foregroundAppState, ourForegroundActivity)
+						setOverlayVisibility(shouldShowOverlay(ourForegroundActivity, cogoInFront, isAttached))
 					}
 				}
-		}
-	}
-
-	private fun onForegroundAppChanged(
-		foregroundAppState: ForegroundAppState,
-		ourForegroundActivity: Activity? = IDEApplication.instance.foregroundActivity,
-	) {
-		logger.debug("onForegroundAppChanged(event={})", foregroundAppState)
-		val packageNames = foregroundAppState.packageNames
-
-		val isCotg = BuildInfo.PACKAGE_NAME in packageNames
-		val isEditorActivityInForeground = ourForegroundActivity is BaseEditorActivity
-		logger.debug(
-			"isCotg={}, isEditorActivityInForeground={}",
-			isCotg,
-			isEditorActivityInForeground,
-		)
-
-		if ((isCotg && isEditorActivityInForeground) || (targetPackage != null && targetPackage in packageNames)) {
-			showOverlay()
-		} else {
-			hideOverlay()
 		}
 	}
 
@@ -157,7 +138,13 @@ class DebuggerService : Service() {
 	}
 
 	fun onConnectionStateUpdated(newState: DebuggerConnectionState) {
-		setOverlayVisibility(newState >= DebuggerConnectionState.ATTACHED)
+		isAttached = newState >= DebuggerConnectionState.ATTACHED
+		val cogoInFront =
+			ProcessLifecycleOwner
+				.get()
+				.lifecycle.currentState
+				.isAtLeast(Lifecycle.State.STARTED)
+		setOverlayVisibility(shouldShowOverlay(IDEApplication.instance.foregroundActivityState.value, cogoInFront, isAttached))
 		overlayManager?.refreshActions()
 	}
 
@@ -183,3 +170,15 @@ class DebuggerService : Service() {
 		return START_NOT_STICKY
 	}
 }
+
+/**
+ * Nothing tells CoGo which app is in front, so the overlay shows for as long as a VM is attached,
+ * over any app, except over a CoGo screen other than the editor (ADFA-7162).
+ * [ourForegroundActivity] is the last resumed CoGo screen, kept while CoGo is in the background, so
+ * [cogoInFront] decides whether that screen is showing.
+ */
+internal fun shouldShowOverlay(
+	ourForegroundActivity: Activity?,
+	cogoInFront: Boolean,
+	isAttached: Boolean,
+): Boolean = isAttached && (!cogoInFront || ourForegroundActivity is BaseEditorActivity)

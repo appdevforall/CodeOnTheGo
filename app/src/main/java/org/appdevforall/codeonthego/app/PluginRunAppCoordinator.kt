@@ -8,10 +8,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.editor.ProjectHandlerActivity
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.interfaces.IEditorHandler
 import org.appdevforall.codeonthego.plugins.services.BuildAndLaunchCallback
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.isPluginProject
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.viewmodel.BuildState
 import org.appdevforall.codeonthego.viewmodel.BuildViewModel
 import org.slf4j.LoggerFactory
@@ -43,6 +45,12 @@ internal object PluginRunAppCoordinator {
 		val activity = foregroundActivity as? ProjectHandlerActivity
 		if (activity == null) {
 			callback.onComplete(false, "No project is open in the editor. Open one before running the app.")
+			return
+		}
+
+		if (DebugLauncher.isLaunching) {
+			// It would reinstall over the app that is starting.
+			callback.onComplete(false, activity.getString(R.string.debug_err_launch_running))
 			return
 		}
 

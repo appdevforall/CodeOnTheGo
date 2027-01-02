@@ -1,20 +1,20 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
-import android.system.ErrnoException
-import android.system.OsConstants
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
+import com.sun.jdi.IncompatibleThreadStateException
 import com.sun.jdi.Location
+import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
-import com.sun.jdi.connect.TransportTimeoutException
 import com.sun.jdi.event.BreakpointEvent
+import com.sun.jdi.event.Event
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.StepRequest
-import com.sun.tools.jdi.SocketListeningConnector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +45,7 @@ import org.appdevforall.codeonthego.lsp.java.debug.spec.BreakpointSpec
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asDepthInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asJdiInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asLspLocation
+import org.appdevforall.codeonthego.lsp.java.debug.utils.classNamesFromSource
 import org.appdevforall.codeonthego.lsp.java.debug.utils.inlineCallSiteLineOrNull
 import org.appdevforall.codeonthego.lsp.java.debug.utils.isKotlinSource
 import org.appdevforall.codeonthego.lsp.java.debug.utils.kotlinBinaryNamesOf
@@ -52,9 +53,10 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.utils.withStopWatch
 import org.slf4j.LoggerFactory
-import java.net.SocketException
 import java.nio.file.Paths
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.seconds
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent as LspStepEvent
 
 /**
@@ -66,7 +68,8 @@ internal class JavaDebugAdapter :
 	AutoCloseable {
 	private val vmm by lazy { Bootstrap.virtualMachineManager() }
 
-	private val vms = CopyOnWriteArraySet<VmConnection>()
+	@VisibleForTesting
+	internal val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
 
 	private var listenerThread: JDWPListenerThread? = null
@@ -101,6 +104,9 @@ internal class JavaDebugAdapter :
 		 * caller's, and a pathological one would otherwise hold the UI.
 		 */
 		private const val MAX_INLINE_STEPS = 64
+
+		/** How long a VM that has ended may take to leave the list; its event takes milliseconds. */
+		private val UNLIST_TIMEOUT = 2.seconds
 
 		/** Key for the silent-step budget carried on a continuation [StepRequest]. */
 		private const val INLINE_STEP_BUDGET = "inlineStepBudget"
@@ -139,36 +145,18 @@ internal class JavaDebugAdapter :
 	fun evalContext() = connVm().evalContext
 
 	override suspend fun connectDebugClient(client: IDebugClient): DebugClientConnectionResult {
-		val listeningConnectors = vmm.listeningConnectors()
-		listeningConnectors.forEach { conn ->
-			logger.info("Listening connector: {}", conn.javaClass.canonicalName)
+		// A recreated editor connects a new client. A new listener would get a new port, and an app
+		// already told the old one could not connect, so hand the open listener over instead.
+		val open = _listenerState
+		if (open != null && isReady) {
+			logger.debug("Reusing the JDWP listener at port {} for a new client", open.port)
+			open.client = client
+			return DebugClientConnectionResult.Success
 		}
 
-		val connector =
-			vmm.listeningConnectors().filterIsInstance<SocketListeningConnector>().firstOrNull()
-		if (connector == null) {
-			logger.error("No listening connectors found, or the connector is not a SocketListeningConnector")
-			return DebugClientConnectionResult.Failure()
-		}
-
-		val args = connector.defaultArguments()
-		args[JdwpOptions.CONNECTOR_PORT]!!.setValue(JdwpOptions.DEFAULT_JDWP_PORT.toString())
-		args[JdwpOptions.CONNECTOR_TIMEOUT]!!.setValue(JdwpOptions.DEFAULT_JDWP_TIMEOUT.inWholeMilliseconds.toString())
-
-		logger.debug(
-			"Starting JDWP listener. Arguments: {}",
-			args.map { (_, value) -> "$value" }.joinToString(),
-		)
-
-		_listenerState?.invalidate()
+		_listenerState?.close()
 		listenerThread?.interrupt()
-
-		_listenerState =
-			ListenerState(
-				client = client,
-				connector = connector,
-				args = args,
-			)
+		_listenerState = ListenerState(client)
 
 		val failure =
 			withContext(Dispatchers.IO) {
@@ -191,18 +179,41 @@ internal class JavaDebugAdapter :
 
 		listenerThread =
 			JDWPListenerThread(
-				_listenerState!!,
-				this::onConnectedToVm,
+				listener = _listenerState!!,
+				createVm = vmm::createVirtualMachine,
+				onConnect = this::onConnectedToVm,
+				onSilent = { port -> _listenerState?.client?.onStrangerCutOff(port) },
+				onCommand = { _listenerState?.client?.onCommand() },
 			).also { thread -> thread.start() }
 		return DebugClientConnectionResult.Success
 	}
 
+	/** [codes] are the start codes in [vm]. [accepted] is asked before [vm] is attached, not for one that is let go. */
 	@WorkerThread
 	@Synchronized
-	private fun onConnectedToVm(vm: VirtualMachine) {
+	@VisibleForTesting
+	internal fun onConnectedToVm(
+		vm: VirtualMachine,
+		codes: Set<Long> = StartGateRelease.codes(vm),
+		accepted: () -> Boolean = { true },
+	) {
 		if (vms.isNotEmpty()) {
-			// TODO: Maybe add support for debugging multiple VMs?
-			throw UnsupportedOperationException("Debugging multiple VMs is not supported yet")
+			// Only one VM is debugged at a time.
+			logger.warn("Rejecting VM '{}': another VM is already attached", vm)
+			reject(vm)
+			return
+		}
+
+		// Before the VM is listed: a stranger must not make the app's own VM be refused as a second one.
+		if (!listenerState.client.expectsVm(codes)) {
+			logger.warn("Rejecting VM '{}': no launch waits for it", vm)
+			reject(vm)
+			return
+		}
+		if (!accepted()) {
+			logger.warn("Rejecting VM '{}': its connection was cut off meanwhile", vm)
+			reject(vm)
+			return
 		}
 
 		val client =
@@ -246,15 +257,114 @@ internal class JavaDebugAdapter :
 				eventHandler = eventHandler,
 			)
 
-		// Start listening for events
-		vmConnection.startEventHandler()
+		// Only the client's onAttach releases the app's start gate, so a failure on the way there
+		// releases it here, or the app waits out the gate's cap.
+		var attached = false
+		try {
+			// Start listening for events
+			vmConnection.startEventHandler()
 
-		// get initial threads AFTER we start listening for events so that we always have references
-		// to all available threads
-		threadState.initThreads()
+			// get initial threads AFTER we start listening for events so that we always have references
+			// to all available threads
+			threadState.initThreads()
 
-		this.vms.add(vmConnection)
-		this._listenerState!!.client.onAttach(client)
+			this.vms.add(vmConnection)
+			this._listenerState!!.client.onAttach(client)
+			attached = true
+		} finally {
+			if (!attached) {
+				// Left listed, the VM would make every later one be refused as a second VM.
+				vms.remove(vmConnection)
+				StartGateRelease.release(vm)
+				try {
+					// Also stops its event handler, and the dispose resumes whatever is still suspended.
+					vmConnection.close()
+				} catch (err: Throwable) {
+					if (err !is VMDisconnectedException) {
+						logger.error("Failed to dispose of VM '{}' after a failed attach", client.name, err)
+					}
+				}
+			}
+		}
+	}
+
+	// Released first, so the app does not sit out the start gate's cap.
+	private fun reject(vm: VirtualMachine) {
+		try {
+			StartGateRelease.release(vm)
+			vm.dispose()
+		} catch (e: VMDisconnectedException) {
+			logger.debug("Rejected VM already disconnected", e)
+		}
+	}
+
+	override fun releaseStart(client: RemoteClient) {
+		vms.firstOrNull { it.client === client }?.let { StartGateRelease.release(it.vm) }
+	}
+
+	override fun wakeForMessages(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client }?.vm ?: return
+		try {
+			// An event would stop the woken threads again.
+			val requests = vm.eventRequestManager()
+			(requests.breakpointRequests() + requests.stepRequests() + requests.classPrepareRequests()).forEach { it.disable() }
+			val woken = vm.allThreads().count(::wakeIfReceiver)
+			logger.debug("Woke {} thread(s) of VM '{}' for its messages", woken, client.name)
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
+	}
+
+	private fun wakeIfReceiver(thread: ThreadReference): Boolean =
+		try {
+			// Each stop adds one to the count, and the thread goes on at zero.
+			val stops = thread.suspendCount()
+			(stops > 0 && receivesMessages(thread)).also { if (it) repeat(stops) { thread.resume() } }
+		} catch (e: ObjectCollectedException) {
+			logger.debug("A thread ended before it could be woken", e)
+			false
+		} catch (e: IncompatibleThreadStateException) {
+			logger.debug("A thread went on before it could be woken", e)
+			false
+		}
+
+	// Android delivers a message on a Binder thread, which hands it to the target runtime's own thread
+	// (the name is a contract with its TargetRuntimeInstaller). A Binder thread that has frames is in a
+	// call, maybe one to the app's own service or provider, and that code must not go on. After a
+	// step the message can wait behind such a call; DebugSession then gives up and ends the VM over JDWP.
+	private fun receivesMessages(thread: ThreadReference): Boolean {
+		val name = thread.name()
+		return name == "cotg-debug" || (name.startsWith("binder:", ignoreCase = true) && thread.frameCount() == 0)
+	}
+
+	override fun endClient(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client } ?: return
+		// On a thread of its own: a process that no longer answers would keep the next VM out.
+		thread(isDaemon = true, name = "JDWPExit") {
+			try {
+				vm.vm.exit(1)
+			} catch (e: Exception) {
+				logger.debug("VM '{}' already disconnected", client.name, e)
+			}
+		}
+		// Its disconnect event unlists it, and the next VM is refused until then.
+		val deadline = System.nanoTime() + UNLIST_TIMEOUT.inWholeNanoseconds
+		while (vms.any { it === vm } && System.nanoTime() < deadline) Thread.sleep(10)
+		// No event comes for a VM that was gone before it was listed, and left there it blocks every later one.
+		if (vms.remove(vm)) {
+			logger.warn("VM '{}' was still listed after its end", client.name)
+			// Its disconnect event is ignored from now on, and with it the clean-up. Blocks until the app answers or dies.
+			thread(isDaemon = true, name = "JDWPDispose") { runCatching { vm.close() } }
+		}
+	}
+
+	override fun disposeClient(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client } ?: return
+		try {
+			vm.vm.dispose()
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
 	}
 
 	override suspend fun connectedRemoteClients(): Set<RemoteClient> = vms.map(VmConnection::client).toSet()
@@ -359,7 +469,7 @@ internal class JavaDebugAdapter :
 					logger.debug("add breakpoint {}", breakpoint)
 
 					val sourcePath = Paths.get(breakpoint.source.path)
-					val qualifiedNames =
+					val knownNames =
 						if (isKotlinSource(breakpoint.source.path)) {
 							kotlinBinaryNamesOf(sourcePath)
 						} else {
@@ -374,6 +484,7 @@ internal class JavaDebugAdapter :
 										?.qualifiedName
 								}?.let(::listOf) ?: emptyList()
 						}
+					val qualifiedNames = knownNames.ifEmpty { classNamesFromSource(sourcePath) }
 
 					logger.debug("qualified names: {}", qualifiedNames)
 
@@ -476,7 +587,10 @@ internal class JavaDebugAdapter :
 
 			req.enable()
 			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			suspendedThread.thread.resume()
+			// The stop and the step event both suspend every thread (SUSPEND_ALL). Resuming only
+			// this thread left the others one count up per step, so the user's Resume never freed
+			// them and the app hung (ADFA-7162 F13). Resume the VM, as jdb does.
+			vm.vm.resume()
 			vm.threadState.invalidateAll()
 
 			return@withContext StepResponse(StepResult.Success)
@@ -565,9 +679,7 @@ internal class JavaDebugAdapter :
 	}
 
 	override fun breakpointEvent(e: BreakpointEvent) {
-		e.virtualMachine().checkIsCurrentVm()
-
-		val vm = connVm()
+		val vm = senderOf(e) ?: return
 		val location = e.location()
 		val thread = e.thread()
 
@@ -590,9 +702,7 @@ internal class JavaDebugAdapter :
 
 	override fun stepEvent(e: StepEvent): Boolean {
 		logger.debug("stepEvent: {}", e)
-		e.virtualMachine().checkIsCurrentVm()
-
-		val vm = connVm()
+		val vm = senderOf(e) ?: return true
 		val location = e.location()
 		val thread = e.thread()
 
@@ -674,20 +784,12 @@ internal class JavaDebugAdapter :
 
 	override fun vmDisconnectEvent(e: VMDisconnectEvent) {
 		logger.debug("vmDisconnectedEvent: {}", e)
-		if (!isConnected()) {
-			logger.warn("Got VM disconnect event when not connected")
-			return
-		}
+		val vm = senderOf(e) ?: return
 
-		e.virtualMachine().checkIsCurrentVm()
-		val vm = connVm()
-
-		try {
-			// notify client that the VM has disconnected
-			_listenerState?.client?.onDisconnect(vm.client)
-		} catch (err: Throwable) {
-			logger.error("Failed to notify client of VM disconnect", err)
-		}
+		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
+		// starts the next VM at once, and that one is refused while this one is still listed.
+		vms.remove(vm)
+		tellDisconnected(vm)
 
 		try {
 			vm.close()
@@ -695,15 +797,13 @@ internal class JavaDebugAdapter :
 			if (err !is VMDisconnectedException) {
 				logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 			}
-		} finally {
-			vms.remove(vm)
 		}
 	}
 
 	override fun close() {
 		logger.debug("close")
 		try {
-			_listenerState?.invalidate()
+			_listenerState?.close()
 			listenerThread?.interrupt()
 		} catch (err: Throwable) {
 			logger.error("Unable to stop VM connection listener", err)
@@ -718,8 +818,18 @@ internal class JavaDebugAdapter :
 					logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 				} finally {
 					vms.remove(vm)
+					// No event follows a close, and the client still holds the app's process.
+					tellDisconnected(vm)
 				}
 			}
+		}
+	}
+
+	private fun tellDisconnected(vm: VmConnection) {
+		try {
+			_listenerState?.client?.onDisconnect(vm.client)
+		} catch (err: Throwable) {
+			logger.error("Failed to notify client of VM disconnect", err)
 		}
 	}
 
@@ -730,54 +840,9 @@ internal class JavaDebugAdapter :
 			"No connected VMs"
 		}
 
-	private fun VirtualMachine.checkIsCurrentVm() {
-		checkIsConnected()
-		check(this == connVm().vm) {
-			"Received event from VM that is not connected to this adapter"
+	/** The VM that sent [e], or null if [endClient] has given it up. A newer VM may be attached by now. */
+	private fun senderOf(e: Event): VmConnection? =
+		vms.firstOrNull { it.vm == e.virtualMachine() }.also {
+			if (it == null) logger.debug("Ignored an event of a VM that is no longer listed: {}", e)
 		}
-	}
-}
-
-internal class JDWPListenerThread(
-	private val listenerState: ListenerState,
-	private val onConnect: (VirtualMachine) -> Unit,
-) : Thread("JDWPListenerThread") {
-	companion object {
-		private val logger = LoggerFactory.getLogger(JDWPListenerThread::class.java)
-	}
-
-	override fun run() {
-		logger.debug("run::start")
-		if (!listenerState.isListening && !listenerState.isInvalidated) {
-			logger.warn(
-				"Listener should've been listening at this point, but it's not. " +
-					"Trying to start listening...",
-			)
-			listenerState.startListening()
-		}
-
-		while (isAlive && !isInterrupted) {
-			try {
-				logger.debug("Waiting for VM connection")
-				val client = listenerState.accept()
-				logger.debug("client: {}", client)
-
-				onConnect(client)
-			} catch (_: TransportTimeoutException) {
-				logger.warn("Timeout waiting for VM connection")
-			} catch (e: SocketException) {
-				val cause = e.cause
-				if (cause is ErrnoException && cause.errno == OsConstants.EINVAL) {
-					logger.warn("JDWP socket closed. Aborting listener.")
-					break
-				} else {
-					logger.error("An error occurred while listening for VM connections", e)
-				}
-			} catch (err: Throwable) {
-				logger.error("An error occurred while listening for VM connections", err)
-			}
-		}
-
-		logger.debug("run::end")
-	}
 }

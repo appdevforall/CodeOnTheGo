@@ -4,22 +4,21 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
-import org.appdevforall.codeonthego.actions.canShowPairingNotification
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
-import org.appdevforall.codeonthego.actions.showNotificationPermissionDialog
-import org.appdevforall.codeonthego.actions.showPairingDialog
+import org.appdevforall.codeonthego.debug.DebugAppCard
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
+import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.projects.IProjectManager
+import org.appdevforall.codeonthego.projects.api.AndroidModule
 import org.appdevforall.codeonthego.projects.isPluginProject
+import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
-import org.appdevforall.codeonthego.utils.isAtLeastR
-import rikka.shizuku.Shizuku
 
 /**
  * Run the application to
@@ -50,21 +49,24 @@ class DebugAction(
 			return
 		}
 
-		val buildIsInProgress = data.getActivity().isBuildInProgress()
+		enabled = JdwpOptions.JDWP_ENABLED && !data.getActivity().isBuildInProgress()
+	}
 
-		// should be enabled if Shizuku is not running
-		// the user should not be required to wait for the build to complete
-		// in order to start the ADB pairing process
-		@Suppress("SimplifyBooleanWithConstants", "KotlinConstantConditions")
-		enabled = !(Shizuku.pingBinder()) || (JdwpOptions.JDWP_ENABLED && !buildIsInProgress)
+	// Only debuggable variants get the target runtime, so a release build could never be reached.
+	public override fun resolveBuildVariant(
+		data: ActionData,
+		module: AndroidModule,
+		selectedVariant: AndroidModels.AndroidVariant,
+	): AndroidModels.AndroidVariant? {
+		if (!QuickBuildProjectSupport.isReleaseVariant(selectedVariant.name)) return selectedVariant
+		val activity = data.requireActivity()
+		activity.flashError(activity.getString(R.string.debug_err_release_variant, selectedVariant.name))
+		return null
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {
+		if (!super.preExec(data)) return false
 		val activity = data.requireActivity()
-		if (!isAtLeastR()) {
-			activity.flashError(R.string.err_debugger_requires_a11)
-			return false
-		}
 
 		val javaLsp =
 			ILanguageServerRegistry.default
@@ -72,15 +74,6 @@ class DebugAction(
 		if (javaLsp?.debugAdapter?.isReady != true) {
 			withContext(Dispatchers.Main.immediate) {
 				showDebuggerNotReadyMessage(activity)
-			}
-			return false
-		}
-
-		if (!canShowPairingNotification(activity)) {
-			withContext(Dispatchers.Main.immediate) {
-				showNotificationPermissionDialog(activity, onError = {
-					log.error("Failed to open notification settings", it)
-				})
 			}
 			return false
 		}
@@ -97,16 +90,8 @@ class DebugAction(
 			return false
 		}
 
-		if (!Shizuku.pingBinder()) {
-			log.error("Shizuku service is not running")
-			withContext(Dispatchers.Main.immediate) {
-				showPairingDialog(activity, log = log, onError = {
-					log.error("Failed to open developer options", it)
-				})
-			}
-			return false
-		}
-
-		return Shizuku.pingBinder()
+		// A waiting card's Debug now would launch the app that this build is about to replace.
+		DebugAppCard.dismiss()
+		return true
 	}
 }

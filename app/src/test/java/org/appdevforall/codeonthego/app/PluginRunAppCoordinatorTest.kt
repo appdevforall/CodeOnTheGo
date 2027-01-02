@@ -23,7 +23,11 @@ import androidx.lifecycle.LifecycleRegistry
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.activities.editor.ProjectHandlerActivity
+import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.resources.R
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -44,6 +48,22 @@ class PluginRunAppCoordinatorTest {
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.single().first).isFalse()
+	}
+
+	@Test
+	fun `givenADebugLaunch_whenRunningTheApp_thenItIsRefused`() {
+		mockkObject(DebugLauncher)
+		try {
+			every { DebugLauncher.isLaunching } returns true
+			val activity = mockk<ProjectHandlerActivity> { every { getString(R.string.debug_err_launch_running) } returns "busy" }
+			val outcomes = mutableListOf<Pair<Boolean, String>>()
+
+			PluginRunAppCoordinator.runApp(activity) { success, message -> outcomes += success to message }
+
+			assertThat(outcomes).containsExactly(false to "busy")
+		} finally {
+			unmockkObject(DebugLauncher)
+		}
 	}
 
 	@Test

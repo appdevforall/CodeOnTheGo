@@ -23,9 +23,10 @@ fun isKotlinSource(path: String): Boolean = path.endsWith(".$KOTLIN_FILE_EXTENSI
 /**
  * The binary name of the class Kotlin emits for [fileNameWithoutExtension]'s top-level declarations.
  *
- * Best effort, and only an optimisation: these names seed the eager lookup against already-prepared
- * classes, and a name that resolves to nothing costs a miss, not a failure. A breakpoint the eager
- * pass misses still binds through the deferred `ClassPrepare` path, which matches on source name.
+ * Best effort: these names seed the eager lookup against already-prepared classes, and a name that
+ * resolves to nothing costs a miss, not a failure. A breakpoint the eager pass misses still binds
+ * through the deferred `ClassPrepare` path, which matches on source name, unless its class is loaded
+ * already: the `Application` is, when the debugger attaches.
  *
  * Two renames are therefore not handled, because neither is recoverable from the index: an explicit
  * `@file:JvmName` and a `@JvmMultifileClass` facade. Pinning those needs `KtFileMetadata` to carry
@@ -69,6 +70,8 @@ internal fun kotlinBinaryNames(
 ): List<String> =
 	buildList {
 		add(fileFacadeBinaryName(packageFqName, fileNameWithoutExtension))
+		// Not indexed yet: most files hold a class of the same name.
+		if (symbolKeys.isEmpty()) add(if (packageFqName.isEmpty()) fileNameWithoutExtension else "$packageFqName.$fileNameWithoutExtension")
 		symbolKeys.mapNotNullTo(this, ::classifierBinaryNameOrNull)
 	}.distinct()
 
@@ -76,8 +79,7 @@ internal fun kotlinBinaryNames(
  * Candidate binary names for the classes [file] compiles to: its file facade plus every classifier
  * the Kotlin source index recorded for it.
  *
- * Empty when the index has not seen the file yet, which is not an error - the deferred
- * `ClassPrepare` path binds the breakpoint without these.
+ * Empty when the index has not seen the file yet; [classNamesFromSource] is for that.
  */
 suspend fun kotlinBinaryNamesOf(file: Path): List<String> {
 	val metaIndex =

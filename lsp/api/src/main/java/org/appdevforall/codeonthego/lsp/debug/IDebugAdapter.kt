@@ -68,6 +68,39 @@ interface IDebugAdapter {
 	suspend fun setBreakpoints(request: BreakpointRequest): BreakpointResponse
 
 	/**
+	 * Let the app of [client] go on past its start gate, where the target runtime holds it after the
+	 * debugger attaches so the client can set its breakpoints before `Application.onCreate` runs
+	 * (ADFA-7162). The client calls this once those are set, or have failed. Releasing a VM that
+	 * holds no gate does nothing.
+	 *
+	 * Not suspending, so it can run where the caller has been cancelled.
+	 *
+	 * @param client The client whose app to release.
+	 */
+	fun releaseStart(client: RemoteClient) {}
+
+	/**
+	 * Let only the threads go on by which the app of [client] receives messages from the IDE, so that a
+	 * paused app can be asked to exit and none of its own code runs meanwhile (ADFA-7720). For an app
+	 * that is about to end: its breakpoints are off from then on. Blocks on JDWP: call it off the main
+	 * thread.
+	 */
+	fun wakeForMessages(client: RemoteClient) {}
+
+	/**
+	 * End the app of [client], if it is still connected, and wait until another VM can attach. Its
+	 * threads stay where they are, so a paused app runs none of its own code. Blocks: call it off the
+	 * main thread.
+	 */
+	fun endClient(client: RemoteClient) {}
+
+	/**
+	 * Detach from the VM of [client] and let it run, without ending it. Blocks on JDWP: call it off
+	 * the main thread.
+	 */
+	fun disposeClient(client: RemoteClient) {}
+
+	/**
 	 * Step through a suspended program.
 	 */
 	suspend fun step(request: StepRequestParams): StepResponse

@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newFixedThreadPoolContext
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.DebugSession
+import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -21,6 +24,7 @@ import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.events.BreakpointHitEvent
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent
+import org.appdevforall.codeonthego.lsp.debug.launchStartBreakpoints
 import org.appdevforall.codeonthego.lsp.debug.model.BreakpointRequest
 import org.appdevforall.codeonthego.lsp.debug.model.LocatableEvent
 import org.appdevforall.codeonthego.lsp.debug.model.Location
@@ -53,6 +57,10 @@ class IDEDebugClientImpl(
 	private val clientContext = newFixedThreadPoolContext(4, "IDEDebugClient")
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
+
+	/** The launch of the app that attached here. An app that hangs can go long after the next one was launched. */
+	@Volatile
+	private var session: DebugSession? = null
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
 
@@ -159,6 +167,23 @@ class IDEDebugClientImpl(
 				}
 			}
 		}
+
+	/**
+	 * Lets a paused app receive CoGo's message to exit, while its own code stays where it stopped. Blocks
+	 * on JDWP: call it off the main thread.
+	 */
+	fun wakeForMessages() {
+		val client = clientOrNull ?: return
+		client.adapter.wakeForMessages(client)
+	}
+
+	/** Ends the app's process, paused or not, and none of its code goes on. Blocks on JDWP: call it off the main thread. */
+	fun endVm() {
+		val client = clientOrNull ?: return
+		client.adapter.endClient(client)
+		// A no-op after the VM's disconnect event. Left attached, a client keeps the next one out.
+		onDisconnect(client)
+	}
 
 	fun killVm() =
 		withClient("kill vm") { client ->
@@ -283,31 +308,52 @@ class IDEDebugClientImpl(
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
 
-	override fun onAttach(client: RemoteClient) {
+	// Attach and disconnect come on different threads; a disconnect while a VM is being accepted
+	// must still end its session.
+	private val attachLock = Any()
+
+	override fun expectsVm(startCodes: Set<Long>) = DebugLauncher.current?.expects(startCodes) == true
+
+	override fun onStrangerCutOff(port: Int) = DebugLauncher.onStrangerCutOff(port)
+
+	// Not if CoGo could not hold the app: Android ends an app that it froze itself and that then gets a call.
+	override fun onCommand() {
+		if (session?.holdFailed != true) TargetRuntimeMessages.wakeApp()
+	}
+
+	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
+
+	private fun attach(client: RemoteClient) {
 		logger.debug("onAttach: client={}", client)
 
-		check(client !in clients) {
-			"Already attached to client"
+		if (client in clients || DebugLauncher.current?.onVmAttached() == false) {
+			// Not the VM that a launch waits for (it came too late, or is a second one): let it go on
+			// and detach. Never leave an app waiting at the start gate.
+			logger.info("Not debugging VM '{}'", client.name)
+			client.adapter.releaseStart(client)
+			clientScope.launch(Dispatchers.IO) { client.adapter.disposeClient(client) }
+			return
 		}
 
+		session = DebugLauncher.current
 		clients += client
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
-		clientScope.launch {
-			val breakpoints = breakpoints.allBreakpoints
-			client.adapter.setBreakpoints(
-				BreakpointRequest(
-					remoteClient = client,
-					breakpoints = breakpoints,
-				),
-			)
-		}
+		// The app waits at the target runtime's start gate until this releases it.
+		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
 	}
 
-	override fun onDisconnect(client: RemoteClient) {
+	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }
+
+	private fun disconnect(client: RemoteClient) {
 		logger.debug("onDisconnect: client={}", client)
+		// An unknown one is the VM of an editor that Android has destroyed: its stops came to this editor, so
+		// its end does too. Not while another app is attached.
+		if (client !in clients && (clients.isNotEmpty() || connectionState == DebuggerConnectionState.DETACHED)) return
+		session?.onVmDisconnected()
+		if (session === DebugLauncher.current) TargetRuntimeMessages.forgetApp()
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
 		connectionState = DebuggerConnectionState.DETACHED

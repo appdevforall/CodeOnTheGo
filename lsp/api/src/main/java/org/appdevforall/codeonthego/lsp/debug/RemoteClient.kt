@@ -15,7 +15,12 @@ data class RemoteClient(
 	val version: String,
 	val capabilities: RemoteClientCapabilities,
 	val adapter: IDebugAdapter,
-)
+) {
+	// Two sessions of one app have equal values, and one must not pass for the other.
+	override fun equals(other: Any?) = this === other
+
+	override fun hashCode() = System.identityHashCode(this)
+}
 
 /**
  * Capabilities of the remote client.

@@ -74,6 +74,7 @@ class ProfilerAction(
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {
+		if (!super.preExec(data)) return false
 		val activity = data.requireActivity()
 
 		// The profiler relies on R-only platform APIs; @RequiresApi is lint-only, so guard at runtime

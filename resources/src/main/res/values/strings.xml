@@ -834,6 +834,40 @@
 	<string name="idepref_general_themeSelector_title">Theme</string>
 	<string name="idepref_general_themeSelector_summary">Select a theme for %1$s (requires restart).</string>
 	<string name="idepref_general_projectConfig">Project configuration</string>
+	<string name="debug_err_low_memory">The phone is low on memory. Close other apps and try again.</string>
+	<string name="debug_err_could_not_reach">%1$s could not reach the app\'s debug support. Rebuild and try again.</string>
+	<string name="debug_err_did_not_stop">The app did not stop. Close it and try again.</string>
+	<string name="debug_err_not_connected">The app did not connect to the debugger. If it crashes as it starts, see App Logs.</string>
+	<string name="debug_try_again">Try again</string>
+	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug.</string>
+	<string name="debug_err_release_variant">Debug needs a debuggable build variant, and \"%1$s\" is a release variant. Open Build Variants in the sidebar and select a debug variant.</string>
+	<string name="debug_stranger">Something on this phone connected to the debugger from port %2$d and then stopped answering. %1$s closed that connection, and debugging goes on as usual.\n\nAndroid does not say which app it was. If you see this often, look at the apps you installed lately.</string>
+	<string name="debug_err_launch_running">A debug launch is already running.</string>
+	<string name="debug_app_title">Before you debug</string>
+	<string name="debug_app_intro">Android closes an app that stays paused too long. To stop that:</string>
+	<string name="debug_app_step_open_dev">1. Tap &lt;b>Open Developer options&lt;/b>.</string>
+	<string name="debug_app_step_open_dev_unknown">1. Tap &lt;b>Open Developer options&lt;/b>. If it does not open, turn it on first: in Settings, open About phone and tap Build number seven times.</string>
+	<string name="debug_app_step_select">2. Tap &lt;b>Select debug app&lt;/b>.</string>
+	<string name="debug_app_step_pick">3. Tap &lt;b>%1$s&lt;/b> (%2$s).</string>
+	<string name="debug_app_step_back_4">4. Come back here.</string>
+	<string name="debug_app_remember">Android remembers this until you pick another app. While it is picked, Android will not warn you if this app freezes.</string>
+	<string name="debug_app_dev_off_intro">Android closes an app that stays paused too long. To stop that, first turn on Developer options:</string>
+	<string name="debug_app_step_open_about">1. Tap &lt;b>Open About phone&lt;/b>.</string>
+	<string name="debug_app_step_build_number">2. Tap &lt;b>Build number&lt;/b> seven times.</string>
+	<string name="debug_app_step_back_3">3. Come back here.</string>
+	<string name="debug_app_path_varies">On some phones, Build number is on another screen.</string>
+	<string name="debug_app_wait_intro">&lt;b>Wait for debugger&lt;/b> is on. It stops your app before the debugger can connect. To turn it off:</string>
+	<string name="debug_app_step_wait_off">2. Turn off &lt;b>Wait for debugger&lt;/b>.</string>
+	<string name="debug_app_selected">&lt;b>%1$s&lt;/b> (%2$s) is the debug app. Android will not close it while it is paused.</string>
+	<string name="debug_app_earliest_breakpoint">The earliest line a breakpoint can stop at is the first line of your app\'s Application.onCreate.</string>
+	<string name="debug_app_coloros">On this phone (ColorOS), the system closes an app that stays paused at a breakpoint for more than about 15 seconds before its first screen appears. Breakpoints in Application.onCreate or an activity\'s onCreate can cause this. To debug that code, step through it quickly or move the breakpoint later.</string>
+	<string name="debug_app_open_dev">Open Developer options</string>
+	<string name="debug_app_open_about">Open About phone</string>
+	<string name="debug_app_debug_now">Debug now</string>
+	<string name="debug_app_dont_ask">Don\'t ask again for this app</string>
+	<string name="cd_debug_app_dev_options">Drawing: the Developer options list, with Select debug app highlighted</string>
+	<string name="cd_debug_app_picker">Drawing: the list of apps, with your app highlighted</string>
+	<string name="cd_debug_app_about">Drawing: the About phone screen, with Build number tapped seven times</string>
 	<string name="msg_app_launch_failed">You must build and install the app before you can launch it.</string>
 	<string name="idepref_java_diagnosticEnabled_title">Diagnostics enabled</string>
 	<string name="idepref_java_diagnosticsEnabled_summary">(EXPERIMENTAL) Whether the Java source files should be analyzed for errors or not.</string>
@@ -1076,8 +1110,7 @@
 
 	<!-- Connected to <VM-name> (<VM-version>) -->
 	<string name="debugger_state_connected">Connected to %1$s (%2$s)</string>
-	<string name="debugger_state_not_paired">The app is not paired. Tap the debugger button to start wireless ADB pairing.</string>
-	<string name="debugger_state_not_connected">The app is successfully paired. Tap the debugger button to build and install a debuggable version.</string>
+	<string name="debugger_state_detached">Tap the debugger button to build, install and debug your app. The earliest line a breakpoint can stop at is the first line of your app\'s Application.onCreate.</string>
 
 	<string name="debugger_value_unavailable">&lt;unavailable&gt;</string>
 	<string name="debugger_value_error">&lt;error&gt;</string>
@@ -1581,7 +1614,6 @@
 
 	<!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
-	<string name="err_debugger_requires_a11">The debugger requires Android 11 or higher to work.</string>
 	<!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
 	<string name="err_profiler_requires_a11">The profiler requires Android 11 or higher to work.</string>

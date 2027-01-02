@@ -421,12 +421,16 @@ abstract class BaseEditorActivity :
 			) {
 				debuggerService = (service as DebuggerService.Binder).getService()
 				debuggerService!!.targetPackage = debuggerViewModel.debugeePackageFlow.value
-				debuggerService!!.showOverlay()
+				// Also passes on a VM that attached before the bind (a recreated editor).
+				debuggerService!!.onConnectionStateUpdated(debuggerViewModel.connectionState.value)
 
 				isDebuggerStarting = false
+				// Taken once: a later rebind (the app attached after the idle unbind) must not launch again.
+				val action = debuggerPostConnectionAction
+				debuggerPostConnectionAction = null
 				activityScope.launch(Dispatchers.Main.immediate) {
 					doSetStatus(getString(string.debugger_started))
-					debuggerPostConnectionAction?.invoke()
+					action?.invoke()
 				}
 			}
 
@@ -786,10 +790,13 @@ abstract class BaseEditorActivity :
 		packageName: String,
 		debug: Boolean = false,
 	) {
-		val context = this
+		// A debug launch waits on the Debug app card while Settings is in front, and a theme or locale
+		// change there recreates this activity: the app scope outlives it, and must not hold it.
+		val scope = if (debug) IDEApplication.instance.coroutineScope else activityScope
+		val context = if (debug) applicationContext else this
 		val performLaunch = {
-			activityScope.launch {
-				debuggerViewModel.debugeePackage = packageName
+			debuggerViewModel.debugeePackage = packageName
+			scope.launch(Dispatchers.Main.immediate) {
 				IntentUtils.launchApp(
 					context = context,
 					packageName = packageName,
@@ -1787,6 +1794,9 @@ abstract class BaseEditorActivity :
 			}
 
 			WADBConnectionViewModel.ConnectionStatus.Paired -> {
+				// Debugging does not need the pairing: never hide an attached session behind it.
+				if (debuggerViewModel.connectionState.value >= DebuggerConnectionState.ATTACHED) return
+
 				// show debugger UI after pairing is successful
 				bottomSheetViewModel.setSheetState(
 					sheetState = BottomSheetBehavior.STATE_EXPANDED,
@@ -1884,14 +1894,19 @@ abstract class BaseEditorActivity :
 			}
 	}
 
+	private var lastDebuggerState = DebuggerConnectionState.DETACHED
+
 	protected open fun onDebuggerConnectionStateChanged(state: DebuggerConnectionState) {
 		log.debug("onDebuggerConnectionStateChanged: {}", state)
-		if (state == DebuggerConnectionState.ATTACHED) {
+		// Not only ATTACHED: with a breakpoint right after the attach, the stop can be the first state seen.
+		if (state >= DebuggerConnectionState.ATTACHED) {
 			ensureDebuggerServiceBound()
 		}
 
 		debuggerService?.onConnectionStateUpdated(newState = state)
-		if (state == DebuggerConnectionState.ATTACHED) {
+		val justAttached = lastDebuggerState < DebuggerConnectionState.ATTACHED && state >= DebuggerConnectionState.ATTACHED
+		lastDebuggerState = state
+		if (justAttached || state == DebuggerConnectionState.ATTACHED) {
 			// if a VM was just attached, make sure the debugger fragment is visible
 			bottomSheetViewModel.setSheetState(
 				sheetState = BottomSheetBehavior.STATE_HALF_EXPANDED,

@@ -3,43 +3,37 @@ package org.appdevforall.codeonthego.targetruntime;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
-import android.content.pm.ApplicationInfo;
-import java.io.File;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 class DebugStartTest {
 
-	private static final long NOW = 1_800_000_000_000L;
-
-	@TempDir
-	File dataDir;
+	private static final long CODE = 8_123_456_789_012_345L;
 
 	private final List<Integer> attached = new ArrayList<>();
+	private int trustChecks;
 
 	@Test
 	void aFailedAttachDoesNotHoldTheApp() {
-		JdwpMarker.write(dataDir, 41234, NOW);
-
 		// Well under the gate's 5 s cap, which nothing here would release.
-		assertTimeoutPreemptively(Duration.ofSeconds(2), () -> start(ApplicationInfo.FLAG_DEBUGGABLE, NOW, false));
+		assertTimeoutPreemptively(Duration.ofSeconds(2), () -> start(41234, true, false));
 
 		assertThat(attached).containsExactly(41234);
 	}
 
 	@Test
-	void aFreshMarkerAttachesToItsPortAndWaitsForTheRelease() {
-		JdwpMarker.write(dataDir, 41234, NOW);
+	void anAnsweredPortIsAttachedToAndWaitsForTheRelease() {
 		StartGate.released = true;
 		long start = System.nanoTime();
 
 		// The stale release above is cleared before the attach, so only the one in here opens the gate.
-		DebugStart.run(dataDir, ApplicationInfo.FLAG_DEBUGGABLE, NOW, port -> {
+		DebugStart.run(ide(41234, true), port -> {
 			attached.add(port);
 			assertThat(StartGate.released).isFalse();
+			// CoGo reads it as soon as it is connected
+			assertThat(StartGate.code).isEqualTo(CODE);
 			new Thread(() -> {
 				try {
 					Thread.sleep(200);
@@ -56,27 +50,46 @@ class DebugStartTest {
 	}
 
 	@Test
-	void anAppThatIsNotDebuggableTakesTheMarkerAndDoesNotAttach() {
-		JdwpMarker.write(dataDir, 41234, NOW);
-
-		start(0, NOW, true);
+	void anAnswerFromAnotherCoGoIsNotUsed() {
+		start(41234, false, true);
 
 		assertThat(attached).isEmpty();
-		assertThat(dataDir.list()).isEmpty();
 	}
 
 	@Test
-	void noMarkerOrAStaleOneDoesNotAttach() {
-		start(ApplicationInfo.FLAG_DEBUGGABLE, NOW, true);
-		JdwpMarker.write(dataDir, 41234, NOW);
-		start(ApplicationInfo.FLAG_DEBUGGABLE, NOW + TargetRuntimeInstaller.MARKER_MAX_AGE_MS, true);
+	void aPortThatIsNoneIsNotUsed() {
+		start(-1, true, true);
+		start(65536, true, true);
 
 		assertThat(attached).isEmpty();
 	}
 
-	private void start(int flags, long now, boolean attaches) {
-		DebugStart.run(dataDir, flags, now, port -> {
-			attached.add(port);
+	@Test
+	void withoutAnAnswerNothingElseHappens() {
+		start(0, true, true);
+
+		assertThat(attached).isEmpty();
+		assertThat(trustChecks).isEqualTo(0);
+	}
+
+	private DebugStart.Ide ide(int port, boolean trusted) {
+		return new DebugStart.Ide() {
+			@Override
+			public PortAnswer ask() {
+				return new PortAnswer(port, CODE);
+			}
+
+			@Override
+			public boolean isTrusted() {
+				trustChecks++;
+				return trusted;
+			}
+		};
+	}
+
+	private void start(int port, boolean trusted, boolean attaches) {
+		DebugStart.run(ide(port, trusted), attachPort -> {
+			attached.add(attachPort);
 			return attaches;
 		});
 	}

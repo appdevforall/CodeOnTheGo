@@ -15,9 +15,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 
 /**
- * Decides whether a Binder caller is the CoGo that built this app: the calling uid must own CoGo's package, and that package must be signed with the certificate whose SHA-256 the build baked into the provider's meta-data ({@code cotg.ide.cert}, ADFA-7162). The package name alone is not enough: on a phone without CoGo any app can take that name, and arming JDWP lets whoever listens on the port run code in this app.
+ * Decides whether the installed CoGo is the one that built this app: its package must be signed with the certificate whose SHA-256 the build baked into the provider's meta-data ({@code cotg.ide.cert}, ADFA-7162). The package name alone is not enough: on a phone without CoGo any app can take that name, and whoever listens on the debugger's port can run code in this app.
  */
-final class CallerCheck {
+final class IdeCheck {
 
 	/** CoGo's package name. */
 	static final String IDE_PACKAGE = "org.appdevforall.codeonthego";
@@ -43,10 +43,6 @@ final class CallerCheck {
 		}
 	}
 
-	static CallerCheck forApp(Context context) {
-		return new CallerCheck(new PackageManagerIdentity(context.getPackageManager()), bakedCert(context));
-	}
-
 	/** The digest in a meta-data value, or null when it is missing or not "sha256:" plus a digest. */
 	static String fromMetaData(String value) {
 		if (value == null || !value.startsWith(META_IDE_CERT_PREFIX)) {
@@ -55,21 +51,9 @@ final class CallerCheck {
 		return normalizeCert(value.substring(META_IDE_CERT_PREFIX.length()));
 	}
 
-	/**
-	 * @param packagesForUid
-	 *            what PackageManager.getPackagesForUid returned for the calling uid; may be null
-	 * @return true only when the calling uid owns CoGo's package
-	 */
-	static boolean isIde(String[] packagesForUid) {
-		if (packagesForUid == null) {
-			return false;
-		}
-		for (String name : packagesForUid) {
-			if (IDE_PACKAGE.equals(name)) {
-				return true;
-			}
-		}
-		return false;
+	/** Reads the certificates from PackageManager. Not for a normal start, which should not pay for that. */
+	static boolean isTrusted(Context context) {
+		return new IdeCheck(new PackageManagerCertificates(context.getPackageManager()), bakedCert(context)).isTrusted();
 	}
 
 	/** SHA-256 of the last certificate, the newest in a rotation history; null when there is none. */
@@ -124,42 +108,27 @@ final class CallerCheck {
 
 	private final String ideCert;
 
-	private final Identity identity;
+	private final Certificates certificates;
 
-	CallerCheck(Identity identity, String bakedCert) {
-		this.identity = identity;
+	IdeCheck(Certificates certificates, String bakedCert) {
+		this.certificates = certificates;
 		this.ideCert = normalizeCert(bakedCert);
 	}
 
-	/** Throws SecurityException unless {@link #isIde(int)}. */
-	void enforce(int uid, String op) {
-		if (!isIde(uid)) {
-			SecurityException error = new SecurityException("Rejected " + op + " from uid " + uid);
-			RuntimeLog.w("Rejected a call that did not come from CoGo", error);
-			throw error;
-		}
-	}
-
-	/** True only when {@code uid} owns CoGo's package and that package is signed with the baked certificate. A build with no baked certificate trusts nobody. */
-	boolean isIde(int uid) {
-		if (ideCert == null || !isIde(identity.packagesForUid(uid))) {
-			return false;
-		}
-		return ideCert.equals(identity.signingCertSha256(IDE_PACKAGE));
+	/** True only when CoGo's package is signed with the baked certificate. A build with no baked certificate trusts nobody. */
+	boolean isTrusted() {
+		return ideCert != null && ideCert.equals(certificates.signingCertSha256(IDE_PACKAGE));
 	}
 
 	/** What the check needs from PackageManager; a seam so tests need no installed packages. */
-	interface Identity {
-
-		/** PackageManager.getPackagesForUid; may be null. */
-		String[] packagesForUid(int uid);
+	interface Certificates {
 
 		/** Lowercase hex SHA-256 of the package's current signing certificate, or null when unreadable or ambiguous. */
 		String signingCertSha256(String packageName);
 	}
 
-	/** Reads the caller's identity from PackageManager, computing the digest the way CoGo computes its own. */
-	static final class PackageManagerIdentity implements Identity {
+	/** Computes the digest the way CoGo computes its own. */
+	static final class PackageManagerCertificates implements Certificates {
 
 		/** Mirrors CoGo's currentSigningCertSha256 (QuickBuildInstallAdapters.kt), so both sides digest the same certificate. */
 		@TargetApi(28)
@@ -191,13 +160,8 @@ final class CallerCheck {
 
 		private final PackageManager packageManager;
 
-		PackageManagerIdentity(PackageManager packageManager) {
+		PackageManagerCertificates(PackageManager packageManager) {
 			this.packageManager = packageManager;
-		}
-
-		@Override
-		public String[] packagesForUid(int uid) {
-			return packageManager.getPackagesForUid(uid);
 		}
 
 		@Override

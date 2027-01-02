@@ -88,6 +88,12 @@ class KotlinClassNamesTest {
 	}
 
 	@Test
+	fun `a file that is not indexed yet is taken to hold a class of its name`() {
+		assertThat(kotlinBinaryNames("com.example", "MyApp", emptyList())).containsExactly("com.example.MyAppKt", "com.example.MyApp")
+		assertThat(kotlinBinaryNames("", "MyApp", emptyList())).containsExactly("MyAppKt", "MyApp")
+	}
+
+	@Test
 	fun `does not repeat a name that is both facade and declared class`() {
 		val names =
 			kotlinBinaryNames(
