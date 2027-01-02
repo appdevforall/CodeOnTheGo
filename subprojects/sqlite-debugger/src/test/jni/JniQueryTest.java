@@ -71,6 +71,25 @@ public class JniQueryTest {
 		long srv = NativeBridge.openServer(bytes, false);
 		check(srv != 0, "server handle");
 
+		// the statements query's description names for a slow or damaged database (ADFA-7867)
+		check(q(srv, "EXPLAIN QUERY PLAN SELECT s FROM t WHERE id = 2").rows.get(0)[3].toString().startsWith("SCAN t"), "a full scan in the plan");
+		eq(q(srv, "PRAGMA integrity_check").rows.get(0)[0], "ok", "integrity_check");
+		eq(q(srv, "PRAGMA foreign_key_check").rows.size(), 0, "no foreign key broken yet");
+		// created after srv read the schema: these PRAGMAs do not notice that themselves
+		eq(Helper.exec(app, "CREATE TABLE orphan(id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES orphan(id))"), 0, "create orphan");
+		eq(Helper.exec(app, "INSERT INTO orphan VALUES(4, 4), (5, 99)"), 0, "the app does not enforce foreign keys");
+		List<Object[]> broken = q(srv, "PRAGMA foreign_key_check").rows;
+		eq(broken.size(), 1, "one broken row");
+		eq(Arrays.asList(broken.get(0)), Arrays.<Object> asList("orphan", 5L, "orphan", 0L), "its table, rowid, parent and key");
+		eq(Helper.exec(app, "CREATE TABLE late(a UNIQUE REFERENCES orphan(id))"), 0, "create late");
+		eq(q(srv, "/* c */ pragma index_list(late)").rows.size(), 1, "index_list of a new table");
+		check(q(srv, "Explain Query Plan SELECT id FROM orphan WHERE t_id = 4").rows.get(0)[3].toString().startsWith("SCAN"), "no index yet");
+		eq(Helper.exec(app, "CREATE INDEX orphan_t ON orphan(t_id)"), 0, "the app adds the index");
+		check(q(srv, "Explain Query Plan SELECT id FROM orphan WHERE t_id = 4").rows.get(0)[3].toString().contains("orphan_t"),
+				"the plan uses the new index");
+		eq(Helper.exec(app, "DROP TABLE late"), 0, "drop late");
+		eq(Helper.exec(app, "DROP TABLE orphan"), 0, "drop orphan");
+
 		// value types
 		Result r = q(srv, "SELECT id, r, s, b FROM t WHERE id < 10 ORDER BY id");
 		eq(Arrays.asList(r.columns), Arrays.asList("id", "r", "s", "b"), "columns");
@@ -328,18 +347,21 @@ public class JniQueryTest {
 		eq(Helper.exec(app, "CREATE TABLE docs_extra(a)"), 0, "a plain table that starts with the virtual table's name");
 		r = q(srv, "SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' ORDER BY name");
 		List<Object> listed = new ArrayList<>();
-		for (Object[] tl : r.rows) listed.add(tl[0] + ":" + tl[1] + ":" + tl[2]);
+		for (Object[] tl : r.rows)
+			listed.add(tl[0] + ":" + tl[1] + ":" + tl[2]);
 		check(listed.contains("w:table:1") && listed.contains("parent:table:0"), "template: table list with WITHOUT ROWID " + listed);
 		r = q(srv, "SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, "
 				+ "pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view' ORDER BY t.name, c.cid");
 		boolean sawGenerated = false;
-		for (Object[] col : r.rows) sawGenerated |= "g".equals(col[0]) && "b".equals(col[1]) && Long.valueOf(2).equals(col[6]);
+		for (Object[] col : r.rows)
+			sawGenerated |= "g".equals(col[0]) && "b".equals(col[1]) && Long.valueOf(2).equals(col[6]);
 		check(sawGenerated, "template: columns, a generated one hidden 2");
 		r = q(srv, "SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, "
 				+ "pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii "
 				+ "WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1 ORDER BY t.name, il.name, ii.seqno");
 		List<Object> indexed = new ArrayList<>();
-		for (Object[] ix : r.rows) indexed.add(ix[0] + "." + ix[1] + "." + ix[3] + "." + ix[5]);
+		for (Object[] ix : r.rows)
+			indexed.add(ix[0] + "." + ix[1] + "." + ix[3] + "." + ix[5]);
 		check(indexed.contains("notes.notes_pcode.c.pcode") && indexed.contains("parent.sqlite_autoindex_parent_1.u.code"),
 				"template: index columns " + indexed);
 		check(indexed.contains("docs_idx.sqlite_autoindex_docs_idx_1.pk.segid"), "template: a shadow table's index " + indexed);
@@ -348,13 +370,14 @@ public class JniQueryTest {
 				+ "ORDER BY t.name, f.id, f.seq");
 		eq(r.rows.size(), 2, "template: foreign keys");
 		eq(r.rows.get(0)[6], "NO ACTION", "template: on_delete");
-		for (String pragma : new String[] {"user_version", "journal_mode", "page_size", "page_count"}) {
+		for (String pragma : new String[]{"user_version", "journal_mode", "page_size", "page_count"}) {
 			check(q(srv, "PRAGMA " + pragma).rows.size() == 1, "template: PRAGMA " + pragma + " reads");
 		}
 		r = q(srv, "SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master "
 				+ "WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name");
 		List<Object> objects = new ArrayList<>();
-		for (Object[] o : r.rows) objects.add(Arrays.asList(o));
+		for (Object[] o : r.rows)
+			objects.add(Arrays.asList(o));
 		eq(objects, Arrays.asList(
 				Arrays.asList("table", "docs", "docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"),
 				Arrays.asList("table", "dq", "dq", "CREATE VIRTUAL TABLE dq USING \"fts5\"(body)"),
@@ -1017,6 +1040,19 @@ public class JniQueryTest {
 		long r = NativeBridge.openServer(bytes, false);
 		eq(q(r, "SELECT count(*) FROM t WHERE id = 8001").rows.get(0)[0], 0L, "waits: the INSERT did not run");
 
+		// EXPLAIN answers from the schema last read, also of a write in execute; it is refreshed first (ADFA-7867).
+		// A PRAGMA that needs no lock must not wait for that refresh.
+		long wr = NativeBridge.openServer(bytes, true);
+		String update = "EXPLAIN QUERY PLAN UPDATE w SET x = 1 WHERE x = 2";
+		check(show(rowsOf(run(wr, update, null, 10, 4096, 1024, MAX, FAR)).rows.get(0)[3]).contains("SCAN"), "old schema: no index yet");
+		eq(Helper.exec(a, "CREATE INDEX w_x ON w(x)"), 0, "old schema: the app adds the index");
+		check(show(rowsOf(run(wr, update, null, 10, 4096, 1024, MAX, FAR)).rows.get(0)[3]).contains("w_x"), "old schema: execute plans with it");
+		NativeBridge.close(wr);
+		eq(Helper.exec(a, "BEGIN EXCLUSIVE"), 0, "old schema: the app holds the EXCLUSIVE lock");
+		check(q(r, "PRAGMA compile_options").rows.size() > 0, "old schema: compile_options answers while the app holds the lock");
+		check(refusal(r, "PRAGMA index_list(w)").contains("locked"), "old schema: index_list says the database is locked");
+		eq(Helper.exec(a, "COMMIT"), 0, "old schema: the app commits");
+
 		// The same for query: a read too short for a progress callback must not return rows once the deadline
 		// passed while it prepared. The app commits only after the deadline, by the clock; the call started
 		// before the deadline and lasted until the commit, so it passed the check before preparing and waited.
@@ -1181,7 +1217,7 @@ public class JniQueryTest {
 			int kind = b.getInt(at + 4);
 			if (kind == 1) {
 				lastSeq = b.getLong(at + 8);
-				lastSql = new String(buf, at + 80, b.getInt(at + 52), StandardCharsets.UTF_8);
+				lastSql = new String(buf, at + 96, b.getInt(at + 52), StandardCharsets.UTF_8);
 			}
 			if (kind == 4) {
 				rowExec = b.getLong(at + 72);
@@ -1675,6 +1711,20 @@ public class JniQueryTest {
 		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
+	/** The row events (kind 4) in the buffer, read from the start; the records' layout is in sqlitedbg.h. */
+	static long rowEvents() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		long rows = 0;
+		for (int at = 0; at < out[2]; at += b.getInt(at)) {
+			if (b.getInt(at + 4) == 4)
+				rows++;
+		}
+		return rows;
+	}
+
 	/** The rowid execute reports, or null (Long.MIN_VALUE on the wire) when the statement inserted no row. */
 	static Long rowid(long h, String sql, Object... args) throws DebugEngineException {
 		long r = counts(run(h, sql, null, 1000, 4096, 1024, MAX, FAR, args))[1];
@@ -1714,20 +1764,6 @@ public class JniQueryTest {
 		Object[] r = NativeBridge.execute(h, sql, args, names, maxRows, maxText, maxBlob, maxTotal, deadline);
 		eq(r.length, 5, "execute returns the rows, then {changes, last_insert_rowid}");
 		return r;
-	}
-
-	/** The row events (kind 4) in the buffer, read from the start; the records' layout is in sqlitedbg.h. */
-	static long rowEvents() {
-		byte[] buf = new byte[1 << 20];
-		long[] out = new long[4];
-		NativeBridge.readEvents(0, buf, out);
-		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-		long rows = 0;
-		for (int at = 0; at < out[2]; at += b.getInt(at)) {
-			if (b.getInt(at + 4) == 4)
-				rows++;
-		}
-		return rows;
 	}
 
 	static Set<Long> set(Long... v) {

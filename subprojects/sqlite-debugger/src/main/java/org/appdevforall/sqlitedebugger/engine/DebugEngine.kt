@@ -256,6 +256,23 @@ data class Event(
 	 * it is unknown, and for [EventKind.CLOSE].
 	 */
 	val executionId: Long? = null,
+	/** [EventKind.PROFILE] only: what the run cost; null when [rows] is, as for a statement not seen to start. */
+	val counters: StatementCounters? = null,
+)
+
+/**
+ * What one run of a statement cost up to its [EventKind.PROFILE] event, triggers included, from
+ * `sqlite3_stmt_status`. A counter is null when the app reset it during the run.
+ */
+data class StatementCounters(
+	/** Steps forward in full scans of a table or index: rows read with no index to narrow them. */
+	val fullScanSteps: Long?,
+	/** Sorts done because no index gave the order. */
+	val sorts: Long?,
+	/** Rows put in an index SQLite built for this run only, because a join had none. */
+	val autoIndexRows: Long?,
+	/** Instructions of SQLite's virtual machine: a measure of work that does not vary with the phone's load. */
+	val vmSteps: Long?,
 )
 
 data class RowValues(

@@ -12,6 +12,7 @@ import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.RowValues
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
+import org.appdevforall.sqlitedebugger.engine.StatementCounters
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -353,6 +354,15 @@ class DatabaseToolsTest {
 			assertTrue(name, descriptions.getValue(name).contains("no such function"))
 		}
 		assertTrue(descriptions.getValue("query").contains("compute in plain SQL"))
+		// AI-Core shows the model only the first 200 characters, the app's name included: the statements that find a slow
+		// query or damaged data, and the counters, must come before the limits.
+		val queryStart = descriptions.getValue("query").take(150)
+		for (sql in listOf("EXPLAIN QUERY PLAN", "PRAGMA integrity_check", "PRAGMA foreign_key_check")) {
+			assertTrue(queryStart, queryStart.contains(sql))
+		}
+		val eventsStart = descriptions.getValue("get_events").take(150)
+		assertTrue(eventsStart, eventsStart.contains("what it cost (counters)"))
+		assertTrue(eventsStart, eventsStart.contains("Pass the returned next as after and the returned run as run to continue"))
 		// get_schema has no offset, and either limit can leave entries out.
 		val schema = descriptions.getValue("get_schema")
 		assertTrue(schema, schema.contains("past the first ${DatabaseTools.MAX_ROWS}"))
@@ -1234,7 +1244,10 @@ class DatabaseToolsTest {
 		// a BLOB over the value limit keeps no bytes, only its size (#2311)
 		engine.addEvent { rowEvent(it, 1, listOf(1L, byteArrayOf()), cut = setOf(1), sizes = mapOf(1 to 300)) }
 		engine.addEvent { rowEvent(it, 2, listOf("x"), columns = 2) }
-		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT id, b FROM t", false, true, rows = 12, rowsCut = true) }
+		val counters = StatementCounters(fullScanSteps = 400, sorts = 1, autoIndexRows = null, vmSteps = 4294967294)
+		engine.addEvent {
+			Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT id, b FROM t", false, true, rows = 12, rowsCut = true, counters = counters)
+		}
 		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "DELETE FROM t", false, true, rows = 0, changes = 3) }
 		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT 1", false, true) }
 		val events = ok("get_events").getJSONArray("events")
@@ -1260,14 +1273,22 @@ class DatabaseToolsTest {
 		assertEquals(12, select.getInt("rows"))
 		assertTrue("a read has no change count", select.isNull("changes"))
 		assertTrue(select.getBoolean("rows_cut"))
+		val cost = select.getJSONObject("counters")
+		assertEquals(400, cost.getInt("full_scan_steps"))
+		assertEquals(1, cost.getInt("sorts"))
+		assertTrue("a counter the app reset", cost.isNull("auto_index_rows"))
+		assertEquals(4294967294, cost.getLong("vm_steps"))
 		val delete = events.getJSONObject(4)
 		assertEquals(3, delete.getInt("changes"))
 		assertEquals(0, delete.getInt("rows"))
 		assertFalse(delete.getBoolean("rows_cut"))
 		val unseen = events.getJSONObject(5)
-		assertTrue("a statement whose start was not seen", unseen.isNull("rows") && unseen.isNull("changes"))
+		assertTrue("a statement whose start was not seen", unseen.isNull("rows") && unseen.isNull("changes") && unseen.isNull("counters"))
 		val statement = events.getJSONObject(0)
-		assertFalse("only a profile carries counts", statement.has("rows") || statement.has("changes") || statement.has("values"))
+		assertFalse(
+			"only a profile carries counts",
+			statement.has("rows") || statement.has("changes") || statement.has("counters") || statement.has("values"),
+		)
 	}
 
 	@Test fun getEventsTurnsRowRecordingOnUnlessToldNotTo() {
@@ -1376,6 +1397,7 @@ class DatabaseToolsTest {
 					assertEquals(e.rows, if (json.isNull("rows")) null else json.getLong("rows"))
 					assertEquals(e.changes, if (json.isNull("changes")) null else json.getLong("changes"))
 					assertEquals(e.rowsCut, json.getBoolean("rows_cut"))
+					assertEquals(e.counters?.vmSteps, json.optJSONObject("counters")?.getLong("vm_steps"))
 				}
 
 				else -> {

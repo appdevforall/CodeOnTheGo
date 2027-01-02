@@ -26,7 +26,7 @@ SQLITE_EXTENSION_INIT1
 #define DEFAULT_MAX_SQL_BYTES 4096u
 #define DEFAULT_MAX_VALUE_BYTES 256u
 #define DEFAULT_MAX_ROW_BYTES 4096u
-#define RECORD_HEADER_BYTES 80u
+#define RECORD_HEADER_BYTES 96u
 // add_record: the record's own seq is its execution id.
 #define EXEC_SELF UINT64_MAX
 #define ROW_HEADER_BYTES 8u
@@ -37,12 +37,18 @@ SQLITE_EXTENSION_INIT1
 
 _Static_assert(sizeof(sqlitedbg_event_record) == RECORD_HEADER_BYTES, "event record layout");
 _Static_assert(offsetof(sqlitedbg_event_record, execution_id) == 72, "execution_id offset");
+_Static_assert(offsetof(sqlitedbg_event_record, full_scan_steps) == 80, "counters offset");
 _Static_assert(sizeof(sqlitedbg_row_header) == ROW_HEADER_BYTES, "row header layout");
 _Static_assert(sizeof(sqlitedbg_row_value) == ROW_VALUE_BYTES, "row value layout");
 
 // Padding record written where the next record would not fit before the end of the ring, so a
 // record is always contiguous. kind 0 is never a real event.
 #define KIND_PAD 0u
+
+// The sqlite3_stmt_status counters a PROFILE carries, in the order of the record's fields.
+#define COUNTERS 4
+static const int COUNTER_OPS[COUNTERS] = {SQLITE_STMTSTATUS_FULLSCAN_STEP, SQLITE_STMTSTATUS_SORT,
+                                          SQLITE_STMTSTATUS_AUTOINDEX, SQLITE_STMTSTATUS_VM_STEP};
 
 // A statement the extension saw start on a connection (a TRACE_STMT that is not a trigger's or a
 // nested statement's), until its PROFILE event.
@@ -56,6 +62,7 @@ typedef struct stmt_slot {
 	uint64_t exec_id;             // seq of the STATEMENT record that started this run
 	int ended;                    // a PROFILE with no rows and not busy: kept in case of a SQLITE_SCHEMA rerun
 	int reprepares;               // SQLITE_STMTSTATUS_REPREPARE at claim
+	uint32_t counters[COUNTERS];  // COUNTER_OPS at claim
 } stmt_slot;
 
 typedef struct conn_state {
@@ -169,9 +176,9 @@ static size_t utf8_cut(const char *sql, size_t len, size_t max) {
 	return max;
 }
 
-// Adds one record with `len` bytes of data, already within the limits.
+// Adds one record with `len` bytes of data, already within the limits. counters NULL: unknown.
 static uint64_t add_record(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
-                           uint32_t flags, const void *data, size_t len, uint64_t exec_id) {
+                           uint32_t flags, const void *data, size_t len, uint64_t exec_id, const uint32_t *counters) {
 	int64_t time = now_ns();
 	int64_t tid = this_thread_id();
 	size_t need = (RECORD_HEADER_BYTES + len + 7) & ~(size_t)7;
@@ -193,6 +200,10 @@ static uint64_t add_record(uint32_t kind, uint64_t connection_id, int64_t durati
 		r->rows = rows;
 		r->changes = changes;
 		r->execution_id = exec_id == EXEC_SELF ? seq : exec_id;
+		r->full_scan_steps = counters ? counters[0] : SQLITEDBG_COUNTER_UNKNOWN;
+		r->sorts = counters ? counters[1] : SQLITEDBG_COUNTER_UNKNOWN;
+		r->auto_index_rows = counters ? counters[2] : SQLITEDBG_COUNTER_UNKNOWN;
+		r->vm_steps = counters ? counters[3] : SQLITEDBG_COUNTER_UNKNOWN;
 		memcpy((unsigned char *)r + RECORD_HEADER_BYTES, data, len);
 		memset((unsigned char *)r + RECORD_HEADER_BYTES + len, 0, need - RECORD_HEADER_BYTES - len);
 		g_head += need;
@@ -204,10 +215,10 @@ static uint64_t add_record(uint32_t kind, uint64_t connection_id, int64_t durati
 }
 
 static uint64_t add_event(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
-                      uint32_t flags, const char *sql, size_t sql_len, uint64_t exec_id) {
+                      uint32_t flags, const char *sql, size_t sql_len, uint64_t exec_id, const uint32_t *counters) {
 	size_t kept = utf8_cut(sql, sql_len, g_max_sql);
 	if (kept < sql_len) flags |= SQLITEDBG_EVENT_TRUNCATED;
-	return add_record(kind, connection_id, duration_ns, rows, changes, flags, sql, kept, exec_id);
+	return add_record(kind, connection_id, duration_ns, rows, changes, flags, sql, kept, exec_id, counters);
 }
 
 static stmt_slot *find_slot(conn_state *cs, sqlite3_stmt *stmt) {
@@ -234,6 +245,7 @@ static stmt_slot *claim_slot(conn_state *cs, sqlite3_stmt *stmt) {
 	// Counted from here. An app that calls sqlite3_stmt_status(..., REPREPARE, 1) mid-run resets the
 	// count, and the rerun after SQLITE_SCHEMA then loses its rows (they never get a wrong id).
 	slot->reprepares = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 0);
+	for (int i = 0; i < COUNTERS; i++) slot->counters[i] = (uint32_t)sqlite3_stmt_status(stmt, COUNTER_OPS[i], 0);
 	return slot;
 }
 
@@ -304,7 +316,7 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 	if (kept < (uint32_t)columns) flags |= SQLITEDBG_EVENT_TRUNCATED;
 	sqlitedbg_row_header h = {(uint32_t)columns, kept};
 	memcpy(data, &h, sizeof h);
-	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len, exec_id);
+	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len, exec_id, NULL);
 	free(data);
 	return 1;
 }
@@ -371,6 +383,8 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 			int64_t rows = -1, changes = -1;
 			uint64_t exec_id = 0;
 			stmt_slot *claimed = NULL;
+			uint32_t counters[COUNTERS];
+			int counted = 0;
 			if (is_stmt) {
 				// A trigger's statements are traced with "-- " text and P the outer statement, so they get no
 				// slot. A schema read sends no STATEMENT at all, and an app statement run inside a callback is
@@ -413,6 +427,11 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					rows = slot->rows;
 					exec_id = slot->exec_id;
 					if (slot->rows_cut) flags |= SQLITEDBG_EVENT_ROWS_CUT;
+					counted = 1;
+					for (int i = 0; i < COUNTERS; i++) {
+						uint32_t now = (uint32_t)sqlite3_stmt_status(stmt, COUNTER_OPS[i], 0);
+						counters[i] = now >= slot->counters[i] ? now - slot->counters[i] : SQLITEDBG_COUNTER_UNKNOWN;
+					}
 					if (!sqlite3_stmt_readonly(stmt)) {
 						// sqlite3_changes64 is this statement's count once it has run, but only INSERT, UPDATE
 						// and DELETE set it: after a CREATE TABLE it still holds the last write's. A total that
@@ -438,7 +457,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 			}
 			uint32_t kind = is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE;
 			uint64_t seq = add_event(kind, cs->id, duration, rows, changes, flags, sql, strlen(sql),
-			                         claimed ? EXEC_SELF : exec_id);
+			                         claimed ? EXEC_SELF : exec_id, counted ? counters : NULL);
 			if (claimed) claimed->exec_id = seq;
 			if (expanded) sqlite3_free(expanded);
 			break;
@@ -472,7 +491,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 		case SQLITE_TRACE_CLOSE:
 			// The close can still fail or leave a zombie, so only mark it: xDestroy frees.
 			__atomic_store_n(&cs->closing, 1, __ATOMIC_RELAXED);
-			add_event(SQLITEDBG_EVENT_CLOSE, cs->id, -1, -1, -1, 0, "", 0, 0);
+			add_event(SQLITEDBG_EVENT_CLOSE, cs->id, -1, -1, -1, 0, "", 0, 0, NULL);
 			break;
 	}
 	return 0;

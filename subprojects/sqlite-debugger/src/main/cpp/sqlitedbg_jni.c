@@ -550,12 +550,54 @@ static int prepare_one(sqlite3 *db, const jchar *sql, jsize len, sqlite3_stmt **
 	return SQLITE_OK;
 }
 
+// Makes db read the schema again if the app has changed it (see answers_from_old_schema). Any read of the
+// database checks that; a schema that is current is not read again.
+static int refresh_schema(sqlite3 *db) {
+	sqlite3_stmt *st = NULL;
+	int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 0", -1, &st, NULL);
+	if (rc == SQLITE_OK) rc = sqlite3_step(st);
+	sqlite3_finalize(st);
+	return rc;
+}
+
+// Whether sql may be a statement that answers from the schema the connection last read, without checking that
+// it is current: EXPLAIN (a plan without the index the app just made), PRAGMA foreign_key_check,
+// foreign_key_list, index_list, index_info and index_xinfo (nothing for a table the app just made). Not every
+// PRAGMA: some, such as compile_options, answer while the app holds an exclusive lock, and a refresh would
+// make them wait for it. A word found in a name or a comment costs one short read.
+static int answers_from_old_schema(JNIEnv *env, jstring sql) {
+	static const char *const words[] = {"explain", "foreign_key_", "index_"};
+	jsize len = (*env)->GetStringLength(env, sql);
+	const jchar *s = (*env)->GetStringChars(env, sql, NULL);
+	if (!s) return 0;
+	int found = 0;
+	for (size_t w = 0; !found && w < sizeof words / sizeof *words; w++) {
+		jsize n = (jsize)strlen(words[w]);
+		for (jsize i = 0; !found && i + n <= len; i++) {
+			jsize k = 0;
+			while (k < n && (s[i + k] >= 'A' && s[i + k] <= 'Z' ? s[i + k] + 32 : s[i + k]) == words[w][k]) k++;
+			found = k == n;
+		}
+	}
+	(*env)->ReleaseStringChars(env, sql, s);
+	return found;
+}
+
 // Prepares sql (one statement, see prepare_one) and binds args to it, by name when names is not NULL
 // (bind_named), else by position. Returns 1 with *st set, or 0 with an exception pending and *st NULL.
 static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, jobjectArray names,
                          sqlite3_stmt **st) {
 	*st = NULL;
 	const char *message = NULL;
+	// A refresh that fails (a busy lock, an I/O error) ends the call: the answer could come from the old schema.
+	if (answers_from_old_schema(env, sql)) {
+		int rc = refresh_schema(db);
+		if (rc != SQLITE_DONE) {
+			throw_engine(env, rc, sqlite3_errmsg(db));
+			return 0;
+		}
+	}
+	if ((*env)->ExceptionCheck(env)) return 0;
 	jsize sql_len = (*env)->GetStringLength(env, sql);
 	const jchar *sql_chars = (*env)->GetStringChars(env, sql, NULL);
 	if (!sql_chars) return 0;

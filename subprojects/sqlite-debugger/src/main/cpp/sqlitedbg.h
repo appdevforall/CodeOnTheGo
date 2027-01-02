@@ -23,8 +23,8 @@ extern "C" {
 #endif
 
 // The interface version. Raise it when anything below changes shape.
-// 4: the event record has execution_id (72 to 80 bytes).
-#define SQLITEDBG_INTERFACE_VERSION 4
+// 5: the event record has the statement counters (80 to 96 bytes).
+#define SQLITEDBG_INTERFACE_VERSION 5
 
 // sqlite3_auto_extension's type. On a device the JNI layer looks it up in libsqlite3x.so with
 // dlsym (requery exports every sqlite3_ function); host tests pass SQLite's own.
@@ -141,7 +141,18 @@ typedef struct sqlitedbg_event_record {
     // recorded before the eviction; its later rows are not recorded, and its PROFILE has 0. Not contiguous,
     // and restarting with the process like seq.
     uint64_t execution_id;
-} sqlitedbg_event_record;       // 80 bytes; the data follows
+    // SQLITEDBG_EVENT_PROFILE: what the run cost so far, from sqlite3_stmt_status, its triggers included.
+    // SQLite's counts add up over every run of a prepared statement; these are this run's alone. A run
+    // with more than one PROFILE (see execution_id) repeats the earlier ones' counts in the later.
+    // SQLITEDBG_COUNTER_UNKNOWN for the other kinds, when rows is -1, and when the app reset the
+    // statement's count to below its value at the start of the run.
+    uint32_t full_scan_steps;   // SQLITE_STMTSTATUS_FULLSCAN_STEP: steps forward in full scans
+    uint32_t sorts;             // SQLITE_STMTSTATUS_SORT: sorts no index could spare
+    uint32_t auto_index_rows;   // SQLITE_STMTSTATUS_AUTOINDEX: rows put in indexes built for this run only
+    uint32_t vm_steps;          // SQLITE_STMTSTATUS_VM_STEP: SQLite's virtual machine instructions
+} sqlitedbg_event_record;       // 96 bytes; the data follows
+
+#define SQLITEDBG_COUNTER_UNKNOWN UINT32_MAX
 
 // How many statements per connection the extension follows at once, to number their rows and count
 // their changes. A connection that steps more statements in turn than this loses the oldest:

@@ -10,7 +10,7 @@ import java.nio.ByteOrder
  */
 internal object EventDecoder {
 	/** `sizeof(sqlitedbg_event_record)`. */
-	const val HEADER_BYTES = 80
+	const val HEADER_BYTES = 96
 
 	private const val OFFSET_RECORD_BYTES = 0
 	private const val OFFSET_KIND = 4
@@ -24,6 +24,13 @@ internal object EventDecoder {
 	private const val OFFSET_ROWS = 56
 	private const val OFFSET_CHANGES = 64
 	private const val OFFSET_EXECUTION_ID = 72
+	private const val OFFSET_FULL_SCAN_STEPS = 80
+	private const val OFFSET_SORTS = 84
+	private const val OFFSET_AUTO_INDEX_ROWS = 88
+	private const val OFFSET_VM_STEPS = 92
+
+	/** `SQLITEDBG_COUNTER_UNKNOWN`: UINT32_MAX, read as an Int. */
+	private const val COUNTER_UNKNOWN = -1
 
 	private const val FLAG_TRUNCATED = 1
 	private const val FLAG_EXPANDED = 2
@@ -87,10 +94,24 @@ internal object EventDecoder {
 					rowsCut = kind == EventKind.PROFILE && flags and FLAG_ROWS_CUT != 0,
 					row = if (kind == EventKind.ROW) decodeRow(bytes, buffer, dataStart, dataBytes) else null,
 					executionId = executionId,
+					counters = if (kind == EventKind.PROFILE && rows != null) decodeCounters(buffer, offset) else null,
 				)
 			offset += recordBytes
 		}
 		return events
+	}
+
+	private fun decodeCounters(
+		buffer: ByteBuffer,
+		record: Int,
+	): StatementCounters {
+		fun counter(offset: Int) = buffer.getInt(record + offset).takeIf { it != COUNTER_UNKNOWN }?.let { it.toLong() and 0xffffffffL }
+		return StatementCounters(
+			fullScanSteps = counter(OFFSET_FULL_SCAN_STEPS),
+			sorts = counter(OFFSET_SORTS),
+			autoIndexRows = counter(OFFSET_AUTO_INDEX_ROWS),
+			vmSteps = counter(OFFSET_VM_STEPS),
+		)
 	}
 
 	private fun decodeRow(

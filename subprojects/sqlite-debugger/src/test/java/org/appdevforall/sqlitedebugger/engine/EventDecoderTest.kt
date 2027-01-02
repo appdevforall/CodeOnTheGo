@@ -9,13 +9,13 @@ import java.nio.ByteOrder
 class EventDecoderTest {
 	// events.bin is what sqlitedbg_read_events copied out in sqlitedbg_test.c (test.sh --update-fixture);
 	// events.tsv is the same records as the C struct reads them: seq, kind, connection, thread, time,
-	// duration, flags, rows, changes, execution id, then the SQL or, for a row, its values (see write_row_data there).
+	// duration, flags, rows, changes, execution id, the four counters, then the SQL or, for a row, its values (see write_row_data there).
 	private val bytes = resource("events.bin")
 	private val table =
 		String(resource("events.tsv"), Charsets.UTF_8)
 			.trimEnd('\n')
 			.split('\n')
-			.map { it.split('\t', limit = 11) }
+			.map { it.split('\t', limit = 15) }
 
 	private fun resource(name: String): ByteArray =
 		checkNotNull(javaClass.getResourceAsStream(name)) { "missing fixture $name" }.use { it.readBytes() }
@@ -38,12 +38,15 @@ class EventDecoderTest {
 			assertThat(event.rows).isEqualTo(row[7].toLong().takeIf { it >= 0 })
 			assertThat(event.changes).isEqualTo(row[8].toLong().takeIf { it >= 0 })
 			assertThat(event.executionId).isEqualTo(row[9].toLong().takeIf { it != 0L && event.kind != EventKind.CLOSE })
+			val counters = row.subList(10, 14).map { it.toLong().takeIf { n -> n != 0xffffffffL } }
+			val decoded = event.counters?.let { listOf(it.fullScanSteps, it.sorts, it.autoIndexRows, it.vmSteps) }
+			assertThat(decoded).isEqualTo(counters.takeIf { event.kind == EventKind.PROFILE })
 			if (event.kind == EventKind.ROW) {
 				assertThat(event.sql).isEmpty()
-				assertRow(event.row, row[10])
+				assertRow(event.row, row[14])
 			} else {
 				assertThat(event.row).isNull()
-				assertThat(event.sql).isEqualTo(row[10])
+				assertThat(event.sql).isEqualTo(row[14])
 			}
 		}
 	}
@@ -103,11 +106,27 @@ class EventDecoderTest {
 	}
 
 	@Test
-	fun `the header is 80 bytes and the execution id sits at offset 72`() {
-		assertThat(EventDecoder.HEADER_BYTES).isEqualTo(80)
+	fun `the header is 96 bytes and the execution id sits at offset 72`() {
+		assertThat(EventDecoder.HEADER_BYTES).isEqualTo(96)
 		val copy = bytes.copyOf()
 		ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putLong(72, 77)
 		assertThat(EventDecoder.decode(copy, copy.size).first().executionId).isEqualTo(77)
+	}
+
+	@Test
+	fun `each counter is read from its own field, past Int range, and unknown on its own`() {
+		val profile = EventDecoder.decode(bytes, bytes.size).indexOfFirst { it.kind == EventKind.PROFILE }
+		val copy = bytes.copyOf()
+		val buffer = ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN)
+		var at = 0
+		repeat(profile) { at += buffer.getInt(at) }
+		buffer
+			.putInt(at + 80, 11)
+			.putInt(at + 84, 12)
+			.putInt(at + 88, -1)
+			.putInt(at + 92, -2)
+		assertThat(EventDecoder.decode(copy, copy.size)[profile].counters)
+			.isEqualTo(StatementCounters(fullScanSteps = 11, sorts = 12, autoIndexRows = null, vmSteps = 4294967294))
 	}
 
 	@Test
@@ -243,7 +262,7 @@ class EventDecoderTest {
 
 	@Test
 	fun `a number or null that claims to be cut is refused`() {
-		// One ROW record: the 80-byte header, the row header (1 column, 1 value kept), one value header,
+		// One ROW record: the 96-byte header, the row header (1 column, 1 value kept), one value header,
 		// then 8 bytes of value data (none for NULL), padded to a multiple of 8.
 		fun rowWithValue(
 			type: Int,
