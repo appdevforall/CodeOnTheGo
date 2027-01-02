@@ -1,7 +1,5 @@
 package org.appdevforall.codeonthego.idetooltips
 
-import org.appdevforall.codeonthego.idetooltips.R
-
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -9,11 +7,15 @@ import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings.canDrawOverlays
 import android.text.Html
 import android.util.Log
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -26,12 +28,14 @@ import android.widget.ImageButton
 import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
-import android.os.Handler
-import android.os.Looper
-import android.view.InputDevice
-import android.view.MotionEvent
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat.getColor
+import org.appdevforall.codeonthego.idetooltips.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.editor.HelpActivity
 import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.utils.DatabaseVersionResolver
@@ -39,14 +43,10 @@ import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FeedbackManager
 import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.isSystemInDarkMode
+import org.appdevforall.codeonthego.utils.openDatabaseKeepingFile
 import org.appdevforall.codeonthego.utils.toCssHex
-import org.appdevforall.codeonthego.resources.R as ResR
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
+import org.appdevforall.codeonthego.resources.R as ResR
 
 
 object TooltipManager {
@@ -78,7 +78,7 @@ object TooltipManager {
 			}
 
 			try {
-				SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+				openDatabaseKeepingFile(dbPath, SQLiteDatabase.OPEN_READONLY).use { database ->
 					val lastChange = try {
 						DatabaseVersionResolver.resolveDatabaseVersion(database)
 					} catch (e: Exception) {

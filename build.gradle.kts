@@ -562,6 +562,7 @@ val androidSQLiteAllowedFiles =
 		"common/src/main/java/org/appdevforall/codeonthego/documentation/DocumentationContentSource.kt",
 		"common/src/main/java/org/appdevforall/codeonthego/utils/DatabaseVersionResolver.kt",
 		"common/src/main/java/org/appdevforall/codeonthego/utils/DocumentationCompression.kt",
+		"common/src/main/java/org/appdevforall/codeonthego/utils/KeepFileOnCorruption.kt",
 		"idetooltips/src/main/java/org/appdevforall/codeonthego/idetooltips/ToolTipManager.kt",
 		"idetooltips/src/main/java/org/appdevforall/codeonthego/idetooltips/TooltipQuery.kt",
 		"plugin-manager/src/main/kotlin/org/appdevforall/codeonthego/plugins/manager/documentation/ExtensionToContentTypeResolver.kt",

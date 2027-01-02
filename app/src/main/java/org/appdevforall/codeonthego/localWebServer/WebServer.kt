@@ -13,6 +13,7 @@ import org.appdevforall.codeonthego.documentation.DocumentationRequestIntercepto
 import org.appdevforall.codeonthego.documentation.TemplateRenderException
 import org.appdevforall.codeonthego.utils.ContentTypeHeaders
 import org.appdevforall.codeonthego.utils.DatabaseVersionResolver
+import org.appdevforall.codeonthego.utils.openDatabaseKeepingFile
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -831,9 +832,8 @@ class WebServer(
 
 		try {
 			projectDatabase =
-				SQLiteDatabase.openDatabase(
+				openDatabaseKeepingFile(
 					config.projectDatabasePath,
-					null,
 					SQLiteDatabase.OPEN_READONLY,
 				)
 
