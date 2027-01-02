@@ -586,17 +586,21 @@ class GradleBuildService :
 					isSync = isSync,
 				)
 			relocatedBuilds.prepared(buildInfo, extraArgs)
+			val coreLimit = BuildCpuCores.limit()
 
 			var buildParams =
 				if (Experiments.isOn(Experiment.GRADLE_AUTO_TUNE)) {
 					runCatching {
 						newTuningConfig =
-							GradleBuildTuner.autoTune(
-								device = DeviceInfo.buildDeviceProfile(applicationContext),
-								build = BuildProfile(isDebugBuild),
-								previousConfig = currentTuningConfig,
-								analyticsManager = analyticsManager,
-								buildId = buildInfo.buildId,
+							BuildCpuCores.capTuning(
+								GradleBuildTuner.autoTune(
+									device = DeviceInfo.buildDeviceProfile(applicationContext),
+									build = BuildProfile(isDebugBuild),
+									previousConfig = currentTuningConfig,
+									analyticsManager = analyticsManager,
+									buildId = buildInfo.buildId,
+								),
+								coreLimit,
 							)
 
 						tuningConfig = newTuningConfig
@@ -614,7 +618,7 @@ class GradleBuildService :
 				}
 
 			if (buildParams == null) {
-				buildParams = GradleBuildParams(gradleArgs = extraArgs)
+				buildParams = GradleBuildParams(gradleArgs = extraArgs + BuildCpuCores.untunedArgs(coreLimit))
 			}
 
 			analyticsManager.trackBuildRun(

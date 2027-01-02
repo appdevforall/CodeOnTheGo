@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	xmlns:tools="http://schemas.android.com/tools"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:orientation="horizontal"
+	android:paddingHorizontal="24dp"
+	android:paddingTop="8dp">
+
+	<ImageView
+		android:layout_width="24dp"
+		android:layout_height="24dp"
+		android:importantForAccessibility="no"
+		android:src="@drawable/ic_alert"
+		app:tint="@color/color_warning" />
+
+	<TextView
+		android:id="@+id/choice_warning"
+		android:layout_width="0dp"
+		android:layout_height="wrap_content"
+		android:layout_marginStart="24dp"
+		android:layout_weight="1"
+		android:accessibilityLiveRegion="polite"
+		android:textAppearance="?attr/textAppearanceBodyMedium"
+		android:textColor="?attr/colorOnSurface"
+		tools:text="Builds may be much slower on 2 cores." />
+</LinearLayout>

@@ -22,11 +22,13 @@ import android.view.LayoutInflater
 import android.view.View
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutMemUsageBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
+import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.utils.MemoryUsageWatcher
 import org.appdevforall.codeonthego.utils.MetricsAnnotationStore
 import org.appdevforall.codeonthego.utils.NetworkUsageWatcher
@@ -102,6 +104,7 @@ class MetricsCarouselHelpTest {
 				"panel" to binding.root,
 				"title" to binding.metricsTitle,
 				"previous" to binding.metricsPrevious,
+				"build cores" to binding.metricsBuildCores,
 				"next" to binding.metricsNext,
 				"snapshot" to binding.metricsSnapshot,
 				"battery" to binding.metricsBattery,
@@ -110,6 +113,22 @@ class MetricsCarouselHelpTest {
 
 		val unwired = controls.filterNot { (_, view) -> view.isLongClickable }.map { it.first }
 		assertThat(unwired).isEmpty()
+	}
+
+	@Test
+	fun `the power page offers the build core limit and the other pages do not`() {
+		val binding = boundStrip()
+		val cores = Runtime.getRuntime().availableProcessors()
+
+		assertThat(binding.metricsBuildCores.isVisible).isFalse()
+
+		binding.metricsNext.performClick()
+		binding.metricsNext.performClick()
+
+		assertThat(binding.metricsTitle.text.toString()).isEqualTo(context.getString(string.metrics_title_power))
+		assertThat(binding.metricsBuildCores.isVisible).isTrue()
+		assertThat(binding.metricsBuildCores.isClickable).isTrue()
+		assertThat(binding.metricsBuildCores.text.toString()).endsWith("of $cores")
 	}
 
 	@Test
@@ -186,6 +205,7 @@ class MetricsCarouselHelpTest {
 		assertThat(byTag[TooltipTag.CAROUSEL_NEXT]).isSameInstanceAs(binding.metricsNext)
 		assertThat(byTag[TooltipTag.CAROUSEL_SNAPSHOT]).isSameInstanceAs(binding.metricsSnapshot)
 		assertThat(byTag[TooltipTag.CAROUSEL_BATTERY]).isSameInstanceAs(binding.metricsBattery)
+		assertThat(byTag[TooltipTag.CAROUSEL_BUILD_CORES]).isSameInstanceAs(binding.metricsBuildCores)
 		assertThat(byTag[TooltipTag.CAROUSEL_TITLE]).isSameInstanceAs(binding.metricsTitle)
 		assertThat(byTag[TooltipTag.CAROUSEL_UNDOCKED]).isSameInstanceAs(binding.metricsUndockedMessage)
 		// Every tag distinct, so no two controls can answer with the same one.

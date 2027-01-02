@@ -98,11 +98,12 @@ class MetricsCarouselLayout
 			carouselIds.forEach { id ->
 				findViewById<View>(id)?.isVisible = !undocked
 			}
-			// One way only. Undocking hides the battery readout like everything else, but docking
-			// must not show it: it belongs to the power page alone, and which page is showing is
-			// the controller's to say. It restores the readout on the rebind that follows.
+			// One way only. Undocking hides the readouts like everything else, but docking must
+			// not show them: they belong to the power page alone, and which page is showing is
+			// the controller's to say. It restores them on the rebind that follows.
 			if (undocked) {
 				findViewById<View>(R.id.metrics_battery)?.isVisible = false
+				findViewById<View>(R.id.metrics_build_cores)?.isVisible = false
 			}
 			findViewById<View>(R.id.metrics_undocked_message)?.isVisible = undocked
 		}

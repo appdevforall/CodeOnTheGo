@@ -17,8 +17,15 @@
 
 package org.appdevforall.codeonthego.preferences
 
+import android.view.LayoutInflater
+import android.view.View
+import androidx.appcompat.widget.LinearLayoutCompat
+import androidx.core.view.doOnAttach
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.appdevforall.codeonthego.preferences.databinding.LayoutDialogChoiceWarningBinding
 
 /**
  * A preference which allows selecting a single value from a list of values.
@@ -45,6 +52,8 @@ abstract class SingleChoicePreference :
 		selections: BooleanArray,
 	) {
 		currentSelection = entries.indexOfFirst { it.isChecked }
+		val showWarning = addWarning(dialog, entries)
+		showWarning(entries.getOrNull(currentSelection))
 
 		dialog.setSingleChoiceItems(
 			entries.labels,
@@ -57,7 +66,32 @@ abstract class SingleChoicePreference :
 
 				currentSelection = position
 				onSelectionChanged(preference, entries[currentSelection], position, true)
+				showWarning(entries[currentSelection])
 			}
+	}
+
+	private fun addWarning(
+		dialog: MaterialAlertDialogBuilder,
+		entries: Array<PreferenceChoices.Entry>,
+	): (PreferenceChoices.Entry?) -> Unit {
+		if (entries.all { it.warning == null }) return {}
+
+		val binding = LayoutDialogChoiceWarningBinding.inflate(LayoutInflater.from(dialog.context))
+		dialog.setView(binding.root)
+		// A dialog that holds both a list and a view stops shrinking the list to fit, which pushes the
+		// buttons off a short screen.
+		binding.root.doOnAttach {
+			it.rootView
+				.findViewById<View>(androidx.appcompat.R.id.contentPanel)
+				.updateLayoutParams<LinearLayoutCompat.LayoutParams> { weight = 1f }
+		}
+		return { selected ->
+			binding.choiceWarning.text = selected?.warning
+			// The panel around this view has a minimum height, so hiding only the view leaves a gap.
+			binding.root.doOnAttach {
+				it.rootView.findViewById<View>(androidx.appcompat.R.id.customPanel).isVisible = selected?.warning != null
+			}
+		}
 	}
 
 	override fun onChoicesConfirmed(

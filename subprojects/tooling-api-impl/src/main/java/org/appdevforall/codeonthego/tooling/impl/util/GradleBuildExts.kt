@@ -16,6 +16,7 @@ private val logger = LoggerFactory.getLogger("GradleBuildExts")
  * Configures this launcher's output, progress and arguments. [tasks] go into the argument list,
  * between the client's arguments and [buildParams]', as on a command line: a task option such as
  * `--tests` or `--rerun` binds to the task before it, and `forTasks` would leave it unbound.
+ * When both configurations set `--max-workers`, which Gradle accepts only once, the smaller value is used.
  * Returns the progress listener it adds; call its [ForwardingProgressListener.flush] when the run ends.
  */
 fun ConfigurableLauncher<*>.configureFrom(
@@ -36,11 +37,18 @@ fun ConfigurableLauncher<*>.configureFrom(
 	val progressListener = ForwardingProgressListener()
 	addProgressListener(progressListener, Main.progressUpdateTypes())
 
-	if (clientConfig != null) {
-		val clientGradleArgs =
-			clientConfig.buildParams.gradleArgs
+	val (clientGradleArgs, gradleArgs) =
+		withOneMaxWorkers(
+			clientConfig
+				?.buildParams
+				?.gradleArgs
+				.orEmpty()
 				.filter(String::isNotBlank)
-				.distinct()
+				.distinct(),
+			buildParams?.gradleArgs.orEmpty().filter(String::isNotBlank),
+		)
+
+	if (clientConfig != null) {
 		logger.debug("Client Gradle args: {}", clientGradleArgs)
 
 		val clientJvmArgs = clientConfig.buildParams.jvmArgs.filter(String::isNotBlank)
@@ -53,7 +61,6 @@ fun ConfigurableLauncher<*>.configureFrom(
 	addArguments(tasks.filter(String::isNotBlank))
 
 	if (buildParams != null) {
-		val gradleArgs = buildParams.gradleArgs.filter(String::isNotBlank)
 		logger.debug("Build Gradle args: {}", gradleArgs)
 
 		val jvmArgs = buildParams.jvmArgs.filter(String::isNotBlank)
@@ -65,3 +72,25 @@ fun ConfigurableLauncher<*>.configureFrom(
 
 	return progressListener
 }
+
+private const val MAX_WORKERS = "--max-workers"
+
+private fun withOneMaxWorkers(
+	clientArgs: List<String>,
+	buildArgs: List<String>,
+): Pair<List<String>, List<String>> {
+	val clientLimit = clientArgs.firstNotNullOfOrNull { it.maxWorkersValue() } ?: return clientArgs to buildArgs
+	val index = buildArgs.indexOfFirst { it == MAX_WORKERS || it.startsWith("$MAX_WORKERS=") }
+	if (index < 0) return clientArgs to buildArgs
+
+	val isTwoTokens = buildArgs[index] == MAX_WORKERS
+	val requested = (if (isTwoTokens) buildArgs.getOrNull(index + 1) else buildArgs[index].substringAfter('='))?.toIntOrNull()
+	val otherClientArgs = clientArgs.filter { it.maxWorkersValue() == null }
+	// Not a number: Gradle's own error about the caller's option is the useful one.
+	if (requested == null) return otherClientArgs to buildArgs
+
+	val otherBuildArgs = buildArgs.filterIndexed { i, _ -> i != index && !(isTwoTokens && i == index + 1) }
+	return (otherClientArgs + "$MAX_WORKERS=${minOf(clientLimit, requested)}") to otherBuildArgs
+}
+
+private fun String.maxWorkersValue(): Int? = takeIf { it.startsWith("$MAX_WORKERS=") }?.substringAfter('=')?.toIntOrNull()
