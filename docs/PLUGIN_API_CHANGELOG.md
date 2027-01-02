@@ -42,7 +42,18 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
-### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302 and ADFA-7596)
+### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302, ADFA-7596 and ADFA-7814)
+- **added — Write to the offline Maven repository** _(ADFA-7814)_
+  With `ide.environment.write`, `IdeFileService` can also write to and delete from `$HOME/maven/localMvnRepository`,
+  the libraries that builds use without a connection, and `IdeArchiveService` can extract into it. Get it with
+  `environmentService.getAndroidHomeDirectory().resolveSibling("maven/localMvnRepository")`, not from
+  `getAppFilesDir()`: that path starts with `/data/user/0`, and the IDE refuses it. If the IDE's setup runs again,
+  it replaces that folder, which removes what a plugin added: check for your files, and offer to install them again.
+  Delete only what you added: the IDE refuses to delete the whole folder, but not the libraries it shipped there.
+  A write that is cut off leaves a partial file, and every build reads this folder first, so a half-installed library
+  fails builds with a connection too. Write each `.pom` after its `.jar`, record which files you add and when you are
+  done, and in `activate()` remove what an unfinished install left. The Android Lint plugin does this.
+  An older IDE refuses the write (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
 - **added — Read and edit keyboard shortcuts** _(ADFA-7596)_ **[verified]**
   `IdeKeymapService` exposes the keymap that `docs/keybindings.md` documents.
   `getBindableTargets()` lists the commands (with their arguments as `KeymapParameter`s) and the

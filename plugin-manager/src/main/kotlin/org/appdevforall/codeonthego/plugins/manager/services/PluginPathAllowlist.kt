@@ -34,10 +34,17 @@ internal object PluginPathAllowlist {
 			)
 		if (PluginPermission.IDE_ENVIRONMENT_WRITE in permissions) {
 			paths += canonicalOrSelf(Environment.ANDROID_HOME)
+			paths += canonicalOrSelf(Environment.LOCAL_MAVEN_DIR)
 			paths += canonicalOrSelf(Environment.TMP_DIR)
 			paths += canonicalOrSelf(File(File(Environment.ANDROIDIDE_HOME, PLUGIN_DATA_ROOT), pluginId))
 		}
 		return paths
+	}
+
+	/** The folder that setup fills with every bundled library, and does not fill again. */
+	fun isOfflineRepository(path: File): Boolean {
+		val repository = Environment.LOCAL_MAVEN_DIR ?: return false
+		return canonicalOrSelf(repository) == canonicalOrSelf(path)
 	}
 
 	private fun containsPath(

@@ -160,6 +160,9 @@ class IdeFileServiceImpl(
 	override fun delete(file: File): Boolean {
 		ensureWritePermission()
 		ensurePathAllowed(file)
+		if (PluginPathAllowlist.isOfflineRepository(file)) {
+			throw SecurityException("Plugin $pluginId cannot delete the whole offline repository: ${file.absolutePath}")
+		}
 
 		return try {
 			if (!file.exists()) {

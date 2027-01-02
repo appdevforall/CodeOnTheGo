@@ -43,7 +43,7 @@ class IdeArchiveServiceImpl(
 					// Clean up any stale temp archives left by a previously killed process.
 					destination.parentFile
 						?.listFiles { f ->
-							f.name.startsWith("archive") && f.name.endsWith(".tar.xz")
+							STALE_ARCHIVE.matches(f.name)
 						}?.forEach { stale ->
 							if (!stale.delete()) {
 								logger.warn("Could not delete stale archive: ${stale.absolutePath}")
@@ -384,6 +384,9 @@ class IdeArchiveServiceImpl(
 		const val COPY_BUFFER_SIZE = 64 * 1024
 		const val PROGRESS_REPORT_INTERVAL = 1L * 1024 * 1024
 		const val OWNER_EXECUTE_BIT = 0b001_000_000
+
+		/** The names createTempFile gives: a random number, longer than any date or time in a user's own archive name. */
+		val STALE_ARCHIVE = Regex("""archive\d{18,}\.tar\.xz""")
 		const val TERMUX_BIN_PATH = "/data/data/org.appdevforall.codeonthego/files/usr/bin"
 		val writePermissions =
 			setOf(

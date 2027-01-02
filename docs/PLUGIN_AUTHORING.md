@@ -344,7 +344,7 @@ Defined by `PluginPermission` in `plugin-api/src/main/kotlin/org/appdevforall/co
 | `ide.settings`           | Modify IDE settings                                                             |
 | `project.structure`      | Modify project structure                                                        |
 | `native.code`            | Execute native machine code                                                     |
-| `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, cache)                      |
+| `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, offline libraries, cache)   |
 | `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query and write the apps' databases; render the project's SQL templates (`SqlTemplateService`) |
 | `keymap.write`           | Replace the user's keyboard shortcuts through `IdeKeymapService.writeUserEntries` |
 
