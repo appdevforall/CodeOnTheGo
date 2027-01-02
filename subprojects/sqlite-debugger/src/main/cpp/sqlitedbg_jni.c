@@ -860,7 +860,17 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 
 done:
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
-	sqlite3_finalize(st);
+	// A statement stopped before SQLITE_DONE (a page cut short) ends here: on a writable connection an
+	// autocommit write, such as an INSERT ... RETURNING, commits here, and a commit that fails rolls the
+	// write back. That is the call's error, unless the query already failed: that error is kept.
+	rc = sqlite3_finalize(st);
+	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) {
+		char msg[256];
+		snprintf(msg, sizeof msg, "the statement failed as it was finished, and nothing it changed was kept: %s",
+		         sqlite3_errmsg(db));
+		throw_engine(env, rc, msg);
+		result = NULL;
+	}
 	// Before the rollback below: an interrupt that reached it could make it fail. A late sqlite3_interrupt
 	// left set is cleared by SQLite when the next statement or prepare starts.
 	active_remove(&active);
